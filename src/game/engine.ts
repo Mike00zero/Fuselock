@@ -1,0 +1,469 @@
+/**
+ * Fuselock puzzle engine. Pure TypeScript, no React, so it can be unit tested with `npm test`.
+ *
+ * A board is a square grid of arrow tiles. Tapping a tile slides it off the board in the
+ * direction it points, but only if every cell between it and the edge is empty.
+ */
+
+export type Dir = 'U' | 'D' | 'L' | 'R';
+
+export type Tile = {
+  id: number;
+  row: number;
+  col: number;
+  dir: Dir;
+  /** Chain tiles launch by themselves the moment their path clears. */
+  chain?: boolean;
+  /** Locked tiles can't be tapped until `count` other tiles of their own color have been cleared. */
+  lock?: { dir: Dir; count: number };
+  /** Fuse tiles must be cleared by the end of this move, or the level is lost. */
+  fuse?: number;
+};
+
+/** The level is lost on this many mistakes (blocked taps). */
+export const MAX_MISTAKES = 4;
+
+/** Moves a fuse tile has left before it burns out (only meaningful for fuse tiles). */
+export function fuseMovesLeft(tile: Tile, movesMade: number, bonus = 0): number {
+  return (tile.fuse ?? Infinity) + bonus - movesMade;
+}
+
+/** A fuse tile still on the board whose time is up, if any. */
+export function burntFuse(remaining: Tile[], movesMade: number, bonus = 0): Tile | null {
+  return remaining.find((t) => t.fuse !== undefined && fuseMovesLeft(t, movesMade, bonus) <= 0) ?? null;
+}
+
+/** How many tiles of each color (direction) have left the board so far. */
+export type Cleared = Record<Dir, number>;
+
+export function clearedByColor(all: Tile[], remaining: Tile[]): Cleared {
+  const cleared: Cleared = { U: 0, D: 0, L: 0, R: 0 };
+  for (const t of all) cleared[t.dir]++;
+  for (const t of remaining) cleared[t.dir]--;
+  return cleared;
+}
+
+/** Tiles of the lock's color still to clear before this tile opens (0 when open). */
+export function lockRemaining(tile: Tile, cleared: Cleared): number {
+  return tile.lock ? Math.max(0, tile.lock.count - cleared[tile.lock.dir]) : 0;
+}
+
+export function isLocked(tile: Tile, cleared: Cleared): boolean {
+  return lockRemaining(tile, cleared) > 0;
+}
+
+export type Level = {
+  size: number;
+  tiles: Tile[];
+  /** A known order of tile ids that clears the board (ignores chains, locks and fuses). */
+  solution: number[];
+  /** A winning order of taps that respects chains, locks and fuse deadlines; used for hints. */
+  plan: number[];
+  /** Most moves allowed (taps plus undos). */
+  moveLimit: number;
+};
+
+export const DIRS: Dir[] = ['U', 'D', 'L', 'R'];
+
+const STEP: Record<Dir, [number, number]> = {
+  U: [-1, 0],
+  D: [1, 0],
+  L: [0, -1],
+  R: [0, 1],
+};
+
+/** Small, fast, seedable PRNG (mulberry32). Same seed → same levels on every device. */
+export function createRng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Stable numeric seed for a calendar day, e.g. "2026-11-28". */
+export function dailySeed(date: Date): number {
+  const key = dateKey(date);
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function dateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Grid of tile ids (or null) for the tiles still on the board. */
+export function occupancy(size: number, tiles: Tile[]): (number | null)[][] {
+  const grid: (number | null)[][] = Array.from({ length: size }, () => Array(size).fill(null));
+  for (const t of tiles) grid[t.row][t.col] = t.id;
+  return grid;
+}
+
+/** True when the tile's path to the edge is clear. */
+export function canExit(size: number, tiles: Tile[], tile: Tile): boolean {
+  const grid = occupancy(size, tiles);
+  return pathClear(size, grid, tile.row, tile.col, tile.dir);
+}
+
+function pathClear(size: number, grid: (number | null)[][], row: number, col: number, dir: Dir) {
+  const [dr, dc] = STEP[dir];
+  let r = row + dr;
+  let c = col + dc;
+  while (r >= 0 && r < size && c >= 0 && c < size) {
+    if (grid[r][c] !== null) return false;
+    r += dr;
+    c += dc;
+  }
+  return true;
+}
+
+/** Any tile that can leave right now, for the Hint button. Prefers the solution order. */
+export function findHint(level: Level, remaining: Tile[]): Tile | null {
+  const cleared = clearedByColor(level.tiles, remaining);
+  const tappable = (t: Tile) => !t.chain && !isLocked(t, cleared) && canExit(level.size, remaining, t);
+  const left = new Set(remaining.map((t) => t.id));
+  for (const id of level.plan) {
+    if (!left.has(id)) continue;
+    const tile = remaining.find((t) => t.id === id)!;
+    if (tappable(tile)) return tile;
+  }
+  return remaining.find(tappable) ?? null;
+}
+
+/**
+ * True if some removal order clears the board. Because removing a tile never blocks
+ * another, greedily removing any free tile is enough to decide this.
+ */
+export function isSolvable(size: number, tiles: Tile[]): boolean {
+  let left = [...tiles];
+  while (left.length) {
+    const free = left.find((t) => canExit(size, left, t));
+    if (!free) return false;
+    left = left.filter((t) => t.id !== free.id);
+  }
+  return true;
+}
+
+export type Difficulty = {
+  size: number;
+  /** Fraction of cells to fill, 0–1. */
+  fill: number;
+  /**
+   * 0–1. Higher means tiles prefer directions that point across the board,
+   * so more tiles block each other and the order matters more.
+   */
+  tangle: number;
+  /** 0–1. Share of the tiles that start blocked which become chain tiles. */
+  chain: number;
+  /** How many tiles to lock, and the most tiles of one color a lock can ask for. */
+  locks: number;
+  maxLock: number;
+  /** How many fuse tiles, and how many spare moves each fuse allows beyond a winning route. */
+  fuses: number;
+  fuseSlack: number;
+  /** Spare moves beyond the taps the level needs (Undo spends them). */
+  moveAllowance: number;
+};
+
+/** First level on the path with chain tiles. */
+export const CHAIN_START_LEVEL = 16;
+
+/** First level on the path with locked tiles (start of chapter 2). */
+export const LOCK_START_LEVEL = 31;
+
+/** First level on the path with fuse tiles. */
+export const FUSE_START_LEVEL = 20;
+
+/** Difficulty curve for the level path. Tune these numbers with playtest data. */
+export function difficultyFor(n: number): Difficulty {
+  const noLocks = { locks: 0, maxLock: 0 };
+  const noFuses = { fuses: 0, fuseSlack: 0 };
+  const chain = n >= CHAIN_START_LEVEL;
+  const fuse = n >= FUSE_START_LEVEL;
+  const lock = n >= LOCK_START_LEVEL;
+  if (n <= 3) return { size: 4, fill: 0.6, tangle: 0.2, chain: 0, ...noLocks, ...noFuses, moveAllowance: 5 };
+  if (n <= 10) return { size: 5, fill: 0.7, tangle: 0.4, chain: 0, ...noLocks, ...noFuses, moveAllowance: 5 };
+  if (n <= 25)
+    return {
+      size: 6,
+      fill: 0.8,
+      tangle: 0.55,
+      chain: chain ? 0.25 : 0,
+      ...noLocks,
+      ...(fuse ? { fuses: 1, fuseSlack: 3 } : noFuses), // a gentle first taste of fuses
+      moveAllowance: 3,
+    };
+  if (n <= 60)
+    return {
+      size: 7,
+      fill: 0.85,
+      tangle: 0.7,
+      chain: 0.3,
+      ...(lock ? { locks: 2, maxLock: 4 } : noLocks),
+      fuses: 1,
+      fuseSlack: 2,
+      moveAllowance: 3,
+    };
+  if (n <= 90)
+    return {
+      size: 8,
+      fill: 0.88,
+      tangle: 0.8,
+      chain: 0.35,
+      locks: 3,
+      maxLock: 5,
+      fuses: 1,
+      fuseSlack: 2,
+      moveAllowance: 3,
+    };
+  return {
+    size: 8,
+    fill: 0.88,
+    tangle: 0.8,
+    chain: 0.35,
+    locks: 3,
+    maxLock: 5,
+    fuses: 2,
+    fuseSlack: 1,
+    moveAllowance: 3,
+  };
+}
+
+export const DAILY_DIFFICULTY: Difficulty = {
+  size: 7,
+  fill: 0.9,
+  tangle: 0.8,
+  chain: 0.25,
+  locks: 2,
+  maxLock: 4,
+  fuses: 1,
+  fuseSlack: 2,
+  moveAllowance: 3,
+};
+
+/**
+ * Builds a level backwards so it is always solvable: start with an empty grid and add
+ * tiles one at a time, only where the new tile's exit path is clear at that moment.
+ * Removing tiles in the reverse of the order they were added then always works.
+ */
+export function generateLevel(seed: number, difficulty: Difficulty): Level {
+  const { size, fill, tangle, chain, locks, maxLock, fuses, fuseSlack, moveAllowance } = difficulty;
+  const rand = createRng(seed);
+  const grid: (number | null)[][] = Array.from({ length: size }, () => Array(size).fill(null));
+  const tiles: Tile[] = [];
+  const target = Math.max(2, Math.round(size * size * fill));
+
+  // Visit cells in a random order; retry passes let later tiles fill gaps.
+  for (let pass = 0; pass < 4 && tiles.length < target; pass++) {
+    const cells = shuffle(
+      Array.from({ length: size * size }, (_, i) => [Math.floor(i / size), i % size] as const),
+      rand,
+    );
+    for (const [row, col] of cells) {
+      if (tiles.length >= target) break;
+      if (grid[row][col] !== null) continue;
+      const open = DIRS.filter((d) => pathClear(size, grid, row, col, d));
+      if (!open.length) continue;
+      const dir = pickDir(open, row, col, size, tangle, rand);
+      const id = tiles.length;
+      tiles.push({ id, row, col, dir });
+      grid[row][col] = id;
+    }
+  }
+
+  // Chain tiles must start blocked, or they would fly off before the first tap.
+  // Removing tiles never traps another tile, so chains keep every level solvable.
+  if (chain > 0) {
+    for (const t of tiles) {
+      if (!pathClear(size, grid, t.row, t.col, t.dir) && rand() < chain) t.chain = true;
+    }
+  }
+
+  if (locks > 0) addLocks(tiles, grid, size, locks, maxLock, rand);
+
+  // Fuses: pick tiles buried under at least two others, play a winning route that goes for
+  // them first, and give each fuse the move it fell on in that route plus some slack.
+  // The route is a real play-through, so every fuse level can be won.
+  const fuseTiles =
+    fuses > 0
+      ? shuffle(
+          tiles.filter((t) => !t.chain && !t.lock && blockersOf(size, tiles, t).filter((b) => !b.chain).length >= 2),
+          rand,
+        ).slice(0, fuses)
+      : [];
+  const route = playRoute(size, tiles, fuseTiles);
+  for (const t of fuseTiles) t.fuse = route.removedAt.get(t.id)! + fuseSlack;
+
+  const taps = tiles.filter((t) => !t.chain).length;
+  const solution = tiles.map((t) => t.id).reverse();
+  return { size, tiles, solution, plan: route.plan, moveLimit: taps + moveAllowance };
+}
+
+/** Every tile that must leave before `tile` can: the ones in its path, then theirs, and so on. */
+export function blockersOf(size: number, tiles: Tile[], tile: Tile): Tile[] {
+  const at = new Map(tiles.map((t) => [t.row * size + t.col, t]));
+  const found = new Map<number, Tile>();
+  const stack = [tile];
+  while (stack.length) {
+    const t = stack.pop()!;
+    const [dr, dc] = STEP[t.dir];
+    let r = t.row + dr;
+    let c = t.col + dc;
+    while (r >= 0 && r < size && c >= 0 && c < size) {
+      const b = at.get(r * size + c);
+      if (b && !found.has(b.id)) {
+        found.set(b.id, b);
+        stack.push(b);
+      }
+      r += dr;
+      c += dc;
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * Plays the level like a careful player: work toward each target tile in turn (clearing its
+ * blockers, then the tile itself), otherwise tap any legal tile. Respects chains and locks.
+ * Returns the taps made and the move each tile left the board on.
+ */
+export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
+  let left = [...tiles];
+  let moves = 0;
+  const plan: number[] = [];
+  const removedAt = new Map<number, number>();
+  const pending = [...targets];
+  while (left.length) {
+    const cleared = clearedByColor(tiles, left);
+    const tappable = left.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(size, left, t));
+    if (!tappable.length) break; // Can't happen: lock rule guarantees a legal tap.
+    while (pending.length && !left.some((t) => t.id === pending[0].id)) pending.shift();
+    let pick = tappable[0];
+    if (pending.length) {
+      const goal = left.find((t) => t.id === pending[0].id)!;
+      const wanted = new Set([goal.id, ...blockersOf(size, left, goal).map((t) => t.id)]);
+      pick = tappable.find((t) => wanted.has(t.id)) ?? pick;
+    }
+    moves++;
+    plan.push(pick.id);
+    removedAt.set(pick.id, moves);
+    left = left.filter((t) => t.id !== pick.id);
+    for (const wave of resolveChains(size, left)) {
+      for (const t of wave) removedAt.set(t.id, moves);
+      const gone = new Set(wave.map((t) => t.id));
+      left = left.filter((t) => !gone.has(t.id));
+    }
+  }
+  return { plan, removedAt, moves };
+}
+
+/**
+ * Locks some tiles. A locked tile opens once a set number of other tiles of its own color
+ * have been cleared (tapped or launched by a chain), so a blue lock needs blue tiles and a
+ * yellow lock needs yellow ones. Locks go on different colors where possible, and half of
+ * them on tiles that are free at the start, so the obvious first move has to wait.
+ *
+ * The safety rule: a lock never asks for more tiles than there are tappable tiles of its
+ * color at the start. Those stay tappable until the player clears them, so by the time
+ * they're all gone every lock is open, and a level can never get stuck behind locks.
+ */
+function addLocks(
+  tiles: Tile[],
+  grid: (number | null)[][],
+  size: number,
+  locks: number,
+  maxLock: number,
+  rand: () => number,
+) {
+  const startsFree = (t: Tile) => pathClear(size, grid, t.row, t.col, t.dir);
+  const candidates = tiles.filter((t) => !t.chain);
+  const free = shuffle(candidates.filter(startsFree), rand);
+  const blocked = shuffle(
+    candidates.filter((t) => !startsFree(t)),
+    rand,
+  );
+
+  // Prefer a different color for each lock, then fill up with any.
+  const used = new Set<Dir>();
+  const take = (pool: Tile[], n: number) => {
+    const out: Tile[] = [];
+    for (const t of pool) {
+      if (out.length < n && !used.has(t.dir)) {
+        out.push(t);
+        used.add(t.dir);
+      }
+    }
+    for (const t of pool) if (out.length < n && !out.includes(t)) out.push(t);
+    return out;
+  };
+  const fromFree = take(free, Math.min(Math.ceil(locks / 2), Math.max(0, free.length - 2)));
+  const picked = [...fromFree, ...take(blocked, locks - fromFree.length)];
+
+  const openAtStart = free.filter((t) => !fromFree.includes(t));
+  for (const t of picked) {
+    const sameColor = openAtStart.filter((o) => o.dir === t.dir).length;
+    const cap = Math.min(maxLock, sameColor);
+    if (cap < 2) continue; // Too few open tiles of this color for a lock to be safe and meaningful.
+    t.lock = { dir: t.dir, count: 2 + Math.floor(rand() * (cap - 1)) };
+  }
+}
+
+/**
+ * The chain reaction after a removal: each wave is every chain tile whose path is clear at
+ * that moment. Removing a wave can free more chain tiles, which form the next wave.
+ */
+export function resolveChains(size: number, tiles: Tile[]): Tile[][] {
+  const waves: Tile[][] = [];
+  let left = tiles;
+  for (;;) {
+    const wave = left.filter((t) => t.chain && canExit(size, left, t));
+    if (!wave.length) return waves;
+    waves.push(wave);
+    const gone = new Set(wave.map((t) => t.id));
+    left = left.filter((t) => !gone.has(t.id));
+  }
+}
+
+/** Prefer directions with a long way to travel: those cross other tiles' paths later. */
+function pickDir(open: Dir[], row: number, col: number, size: number, tangle: number, rand: () => number): Dir {
+  const distance = (d: Dir) => (d === 'U' ? row : d === 'D' ? size - 1 - row : d === 'L' ? col : size - 1 - col);
+  const weights = open.map((d) => 1 + tangle * 4 * (distance(d) / (size - 1 || 1)));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let roll = rand() * total;
+  for (let i = 0; i < open.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) return open[i];
+  }
+  return open[open.length - 1];
+}
+
+function shuffle<T>(items: T[], rand: () => number): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Stars for a finished level: 3 with no mistakes, 2 with up to 2, else 1 (4 loses). */
+export function starsFor(mistakes: number): 1 | 2 | 3 {
+  if (mistakes === 0) return 3;
+  if (mistakes <= 2) return 2;
+  return 1;
+}
+
+/** Seed for a numbered level on the path. Fixed so every player sees the same level 14. */
+export function levelSeed(levelNumber: number): number {
+  return (levelNumber * 2654435761) >>> 0;
+}

@@ -1,0 +1,66 @@
+# Fuselock
+
+An arrow escape puzzle for iOS and Android, built with Expo (SDK 58) and Expo Router.
+
+Tap an arrow and it slides off the board, but only if its path is clear. Clear the board in the right order.
+
+## Run it
+
+```bash
+npm install
+npx expo start        # then press i (iOS), a (Android) or w (web)
+npm test              # puzzle engine tests
+npm run typecheck
+npx expo lint
+```
+
+Everything runs in Expo Go today. Ads and purchases are stubs (see below).
+
+## How it's organized
+
+| Path | What it is |
+|---|---|
+| `src/game/engine.ts` | Pure puzzle logic: board rules, the backwards level generator, hints, daily seed, stars. No React. |
+| `src/game/engine.test.ts` | Checks 300 generated levels are solvable, levels are deterministic, the daily seed is stable. |
+| `src/game/use-game.ts` | One play-through: taps, undo, restart, hints, haptics. |
+| `src/game/chapters.ts` | 30 levels per chapter; placeholder chapter names. |
+| `src/store/progress.tsx` | Saved progress (AsyncStorage): unlocked level, stars, Daily streak, Pro, free hints. |
+| `src/monetization.ts` | The only place ads and purchases happen. Currently stubs. |
+| `src/components/board.tsx` | The grid, slide-off animations, blocked shake, hint glow. |
+| `src/screens/*` | Home (level path), Game, Daily result (with share), Pro paywall. |
+| `src/app/*` | Expo Router routes: `/`, `/level/[n]`, `/daily`, `/daily-result`, `/pro`. |
+| `src/theme.ts` | Colors, fonts, radii from the design canvas. |
+
+## Levels
+
+Levels are generated, not hand-made. `generateLevel` builds a board backwards: it adds tiles one at a time, only where the new tile's exit is clear at that moment, so removing them in reverse always works. Every level is solvable, and the same seed gives the same board on every device.
+
+- Level N uses `levelSeed(N)` and `difficultyFor(N)`. Tune the curve in `difficultyFor` once you have playtest data.
+- The Daily Fuse uses `dailySeed(today)` with `DAILY_DIFFICULTY`, so everyone gets the same board.
+- **Chain tiles** (double arrows, from level 16 and in the Daily Fuse) launch by themselves the moment their path clears, which can set off more chain tiles. `resolveChains` works out the waves; a whole chain reaction counts as one move, and Undo puts it all back. Chain tiles always start blocked, and removing tiles never traps another tile, so levels stay solvable. Tune how many appear with `chain` in `difficultyFor`.
+- **Locked tiles** (padlock plus count, from level 31 and in the Daily Fuse) open once that many other tiles of their own color have been cleared, by tapping or by chains: a blue lock needs blue tiles, a yellow lock yellow ones. Locks go on different colors where possible and each opens on its own. Undo puts tiles back, so a lock can close again. Safety rule in `addLocks`: a lock never asks for more tiles than there are tappable tiles of its color at the start, so the level can never get stuck behind locks. Tune with `locks` and `maxLock` in `difficultyFor`.
+
+## Ways to lose
+
+- **Mistakes:** the level is lost on the 4th blocked tap (`MAX_MISTAKES` in `engine.ts`).
+- **Move limit:** taps the level needs plus a few spare (`moveAllowance` in `difficultyFor`). Undo costs a move, and is disabled when it would use the last one.
+- **Fuse tiles** (dark ring plus countdown, from level 20 and in the Daily Fuse) must be cleared before the countdown reaches 0. The generator plays a winning route that goes for each fuse (`playRoute`) and sets the deadline to that move plus `fuseSlack`, so every fuse level can be won but wasted moves get punished. Hints follow that route.
+
+After losing, the player can try again or continue once (`CONTINUE_BONUS` in `use-game.ts`): +1 mistake, +3 fuse moves or +5 moves. Continuing costs a rewarded ad, or is free with Pro.
+
+## Going live with ads and Pro
+
+Both need a development build (`npx expo run:ios` or `eas build --profile development`), not Expo Go.
+
+1. **Ads:** `npx expo install react-native-google-mobile-ads`, add your AdMob app IDs to `app.json`, then fill in `showRewardedAd` and `maybeShowInterstitial` in `src/monetization.ts`.
+2. **Pro:** `npx expo install react-native-purchases`, create a one-time "pro" product in App Store Connect and Google Play, connect them in RevenueCat, then fill in `purchasePro` and `restorePurchases`.
+
+The stub `purchasePro` always succeeds so you can test Pro in development. On the Pro screen, a "Dev only: remove Pro" link turns it back off.
+
+## Not built yet
+
+- Themes (planned post-launch update).
+- Past Daily Fuses for Pro (the paywall lists it; there's no archive screen yet).
+- A real "Top X% today" figure (needs a small backend).
+- App icon and splash art (still the Expo defaults).
+- Analytics events (level start/finish/fail, hint use, ad views, Pro purchases).

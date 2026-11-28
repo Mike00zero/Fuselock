@@ -1,0 +1,341 @@
+/// <reference types="node" />
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  blockersOf,
+  burntFuse,
+  canExit,
+  FUSE_START_LEVEL,
+  CHAIN_START_LEVEL,
+  clearedByColor,
+  createRng,
+  isLocked,
+  LOCK_START_LEVEL,
+  resolveChains,
+  DAILY_DIFFICULTY,
+  dailySeed,
+  difficultyFor,
+  findHint,
+  generateLevel,
+  isSolvable,
+  levelSeed,
+  lockRemaining,
+  starsFor,
+  type Tile,
+} from './engine.ts';
+
+test('generated levels are always solvable by their stored solution', () => {
+  for (let n = 1; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    let left = [...level.tiles];
+    for (const id of level.solution) {
+      const tile = left.find((t) => t.id === id)!;
+      assert.ok(canExit(level.size, left, tile), `level ${n}: tile ${id} should be free`);
+      left = left.filter((t) => t.id !== id);
+    }
+    assert.equal(left.length, 0);
+  }
+});
+
+test('levels are deterministic for the same seed', () => {
+  const a = generateLevel(levelSeed(14), difficultyFor(14));
+  const b = generateLevel(levelSeed(14), difficultyFor(14));
+  assert.deepEqual(a, b);
+});
+
+test('daily seed is the same all day and changes the next day', () => {
+  const morning = new Date(2026, 10, 28, 7, 0);
+  const night = new Date(2026, 10, 28, 23, 59);
+  const tomorrow = new Date(2026, 10, 29, 0, 1);
+  assert.equal(dailySeed(morning), dailySeed(night));
+  assert.notEqual(dailySeed(morning), dailySeed(tomorrow));
+  const daily = generateLevel(dailySeed(morning), DAILY_DIFFICULTY);
+  assert.ok(daily.tiles.length >= 30, 'daily board should be dense');
+});
+
+test('blocked tiles cannot exit and facing tiles deadlock', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 0, col: 0, dir: 'R' },
+    { id: 1, row: 0, col: 1, dir: 'L' },
+  ];
+  assert.equal(canExit(2, tiles, tiles[0]), false);
+  assert.equal(canExit(2, tiles, tiles[1]), false);
+  assert.equal(isSolvable(2, tiles), false);
+});
+
+test('hint returns a tile that can actually leave', () => {
+  const level = generateLevel(levelSeed(40), difficultyFor(40));
+  const hint = findHint(level, level.tiles);
+  assert.ok(hint);
+  assert.ok(canExit(level.size, level.tiles, hint!));
+});
+
+test('stars', () => {
+  assert.equal(starsFor(0), 3);
+  assert.equal(starsFor(2), 2);
+  assert.equal(starsFor(5), 1);
+});
+
+/** Plays a level the way a player would: tap a free non-chain tile, let chains resolve. */
+function playThrough(n: number) {
+  const level = generateLevel(levelSeed(n), difficultyFor(n));
+  let left = [...level.tiles];
+  let taps = 0;
+  while (left.length) {
+    const free = left.find((t) => !t.chain && canExit(level.size, left, t));
+    assert.ok(free, `level ${n}: stuck with ${left.length} tiles left`);
+    left = left.filter((t) => t.id !== free!.id);
+    taps++;
+    for (const wave of resolveChains(level.size, left)) {
+      const gone = new Set(wave.map((t) => t.id));
+      left = left.filter((t) => !gone.has(t.id));
+    }
+  }
+  return { level, taps };
+}
+
+test('chain tiles only appear from their start level, and always start blocked', () => {
+  for (let n = 1; n < CHAIN_START_LEVEL; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    assert.ok(
+      level.tiles.every((t) => !t.chain),
+      `level ${n} should have no chain tiles`,
+    );
+  }
+  let chained = 0;
+  for (let n = CHAIN_START_LEVEL; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    for (const t of level.tiles.filter((x) => x.chain)) {
+      chained++;
+      assert.equal(canExit(level.size, level.tiles, t), false, `level ${n}: chain tile ${t.id} starts free`);
+    }
+  }
+  assert.ok(chained > 0);
+});
+
+test('levels with chain tiles can always be cleared by tapping only normal tiles', () => {
+  for (let n = 1; n <= 300; n++) playThrough(n);
+});
+
+test('chains fire in waves', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 0, col: 2, dir: 'R' },
+    { id: 1, row: 0, col: 1, dir: 'R', chain: true },
+    { id: 2, row: 0, col: 0, dir: 'R', chain: true },
+    { id: 3, row: 2, col: 0, dir: 'U', chain: true }, // waits for tile 2 to clear its column
+  ];
+  assert.deepEqual(resolveChains(3, tiles), []);
+  const waves = resolveChains(3, tiles.slice(1));
+  assert.deepEqual(
+    waves.map((w) => w.map((t) => t.id)),
+    [[1], [2], [3]],
+  );
+});
+
+test('hints never point at a chain tile', () => {
+  for (let n = CHAIN_START_LEVEL; n <= 120; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    const hint = findHint(level, level.tiles);
+    assert.ok(hint && !hint.chain);
+  }
+});
+
+/** Random play that respects locks and chains; fails if the player ever has no legal tap. */
+function randomPlay(
+  n: number | string,
+  seed: number,
+  level = generateLevel(levelSeed(Number(n)), difficultyFor(Number(n))),
+) {
+  const rand = createRng(seed);
+  let left = [...level.tiles];
+  let moves = 0;
+  while (left.length) {
+    const cleared = clearedByColor(level.tiles, left);
+    const tappable = left.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(level.size, left, t));
+    assert.ok(tappable.length, `level ${n} (play ${seed}): stuck after ${moves} moves with ${left.length} left`);
+    const pick = tappable[Math.floor(rand() * tappable.length)];
+    left = left.filter((t) => t.id !== pick.id);
+    moves++;
+    for (const wave of resolveChains(level.size, left)) {
+      const gone = new Set(wave.map((t) => t.id));
+      left = left.filter((t) => !gone.has(t.id));
+    }
+  }
+}
+
+test('locks only appear from their start level, never on chain tiles, and follow their tile color', () => {
+  for (let n = 1; n < LOCK_START_LEVEL; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    assert.ok(
+      level.tiles.every((t) => !t.lock),
+      `level ${n} should have no locks`,
+    );
+  }
+  let locked = 0;
+  for (let n = LOCK_START_LEVEL; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    const lockedTiles = level.tiles.filter((t) => t.lock);
+    locked += lockedTiles.length;
+    const openAtStart = level.tiles.filter((t) => !t.chain && !t.lock && canExit(level.size, level.tiles, t));
+    for (const t of lockedTiles) {
+      assert.ok(!t.chain);
+      assert.equal(t.lock!.dir, t.dir, `level ${n}: a lock must follow its own tile's color`);
+      const sameColor = openAtStart.filter((o) => o.dir === t.lock!.dir).length;
+      assert.ok(
+        t.lock!.count >= 2 && t.lock!.count <= sameColor,
+        `level ${n}: lock wants ${t.lock!.count} ${t.lock!.dir}, only ${sameColor} open at start`,
+      );
+    }
+  }
+  assert.ok(locked > 200, `expected plenty of locked tiles, got ${locked}`);
+  let mixed = 0;
+  for (let n = LOCK_START_LEVEL; n <= 300; n++) {
+    const colors = new Set(
+      generateLevel(levelSeed(n), difficultyFor(n))
+        .tiles.filter((t) => t.lock)
+        .map((t) => t.dir),
+    );
+    if (colors.size >= 2) mixed++;
+  }
+  assert.ok(mixed > 150, `locks should usually be on different colors (${mixed} of 270 levels)`);
+});
+
+test('no play order ever gets stuck behind locks', () => {
+  for (let n = 1; n <= 300; n++) {
+    for (let seed = 1; seed <= 8; seed++) randomPlay(n, seed);
+  }
+  for (let d = 0; d < 120; d++) {
+    const day = new Date(2026, 0, 1 + d);
+    const level = generateLevel(dailySeed(day), DAILY_DIFFICULTY);
+    for (let seed = 1; seed <= 8; seed++) randomPlay(`daily ${d}`, seed, level);
+  }
+});
+
+test('hints skip locked tiles until they open', () => {
+  for (let n = LOCK_START_LEVEL; n <= 120; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    const hint = findHint(level, level.tiles);
+    assert.ok(hint && !isLocked(hint, clearedByColor(level.tiles, level.tiles)) && !hint.chain);
+  }
+});
+
+/** Follows the level's stored plan with every rule on; returns moves used, or throws. */
+function followPlan(level: ReturnType<typeof generateLevel>, label: string) {
+  let left = [...level.tiles];
+  let moves = 0;
+  for (const id of level.plan) {
+    const tile = left.find((t) => t.id === id);
+    assert.ok(tile, `${label}: plan taps tile ${id} that is already gone`);
+    assert.ok(
+      !tile!.chain && !isLocked(tile!, clearedByColor(level.tiles, left)),
+      `${label}: plan taps an untappable tile`,
+    );
+    assert.ok(canExit(level.size, left, tile!), `${label}: plan taps blocked tile ${id}`);
+    left = left.filter((t) => t.id !== id);
+    moves++;
+    for (const wave of resolveChains(level.size, left)) {
+      const gone = new Set(wave.map((t) => t.id));
+      left = left.filter((t) => !gone.has(t.id));
+    }
+    assert.equal(burntFuse(left, moves), null, `${label}: a fuse burned out on move ${moves}`);
+  }
+  assert.equal(left.length, 0, `${label}: plan leaves ${left.length} tiles`);
+  assert.ok(moves <= level.moveLimit, `${label}: plan needs ${moves} moves, limit ${level.moveLimit}`);
+  return moves;
+}
+
+test('every level and Daily Fuse can be won within its move limit and fuse deadlines', () => {
+  for (let n = 1; n <= 300; n++) followPlan(generateLevel(levelSeed(n), difficultyFor(n)), `level ${n}`);
+  for (let d = 0; d < 120; d++) {
+    followPlan(generateLevel(dailySeed(new Date(2026, 0, 1 + d)), DAILY_DIFFICULTY), `daily ${d}`);
+  }
+});
+
+test('move limit is the taps needed plus the spare allowance', () => {
+  for (const n of [1, 12, 40, 75, 150]) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    const taps = level.tiles.filter((t) => !t.chain).length;
+    assert.equal(level.moveLimit, taps + difficultyFor(n).moveAllowance);
+  }
+});
+
+test('fuse tiles only appear from their start level, buried, never chained or locked', () => {
+  for (let n = 1; n < FUSE_START_LEVEL; n++) {
+    assert.ok(generateLevel(levelSeed(n), difficultyFor(n)).tiles.every((t) => t.fuse === undefined));
+  }
+  let fused = 0;
+  for (let n = FUSE_START_LEVEL; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    for (const t of level.tiles.filter((x) => x.fuse !== undefined)) {
+      fused++;
+      assert.ok(!t.chain && !t.lock);
+      assert.ok(blockersOf(level.size, level.tiles, t).filter((b) => !b.chain).length >= 2);
+      assert.ok(t.fuse! >= 3, `level ${n}: fuse ${t.fuse} too short`);
+    }
+  }
+  assert.ok(fused > 250, `expected plenty of fuse tiles, got ${fused}`);
+});
+
+test('ignoring a fuse loses the level', () => {
+  // Tap everything except what the fuse needs; it should burn out at some point.
+  let lost = 0;
+  for (let n = FUSE_START_LEVEL; n <= 120; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    const fuse = level.tiles.find((t) => t.fuse !== undefined)!;
+    const needed = new Set([fuse.id, ...blockersOf(level.size, level.tiles, fuse).map((t) => t.id)]);
+    let left = [...level.tiles];
+    let moves = 0;
+    for (;;) {
+      const cleared = clearedByColor(level.tiles, left);
+      const tappable = left.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(level.size, left, t));
+      const pick = tappable.find((t) => !needed.has(t.id));
+      if (!pick) break;
+      left = left.filter((t) => t.id !== pick.id);
+      moves++;
+      for (const wave of resolveChains(level.size, left)) {
+        const gone = new Set(wave.map((t) => t.id));
+        left = left.filter((t) => !gone.has(t.id));
+      }
+      if (burntFuse(left, moves)) {
+        lost++;
+        break;
+      }
+    }
+  }
+  assert.ok(lost > 50, `fuses should usually punish ignoring them (lost ${lost} of 75)`);
+});
+
+test('a lock opens once enough other tiles of its own color have been cleared', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 0, col: 0, dir: 'U', lock: { dir: 'U', count: 2 } },
+    { id: 1, row: 1, col: 1, dir: 'U' },
+    { id: 2, row: 2, col: 2, dir: 'U' },
+    { id: 3, row: 2, col: 0, dir: 'L' },
+  ];
+  const lock = tiles[0];
+  assert.equal(lockRemaining(lock, clearedByColor(tiles, tiles)), 2);
+  assert.equal(
+    lockRemaining(
+      lock,
+      clearedByColor(
+        tiles,
+        tiles.filter((t) => t.id !== 3),
+      ),
+    ),
+    2,
+    'wrong color',
+  );
+  assert.equal(
+    lockRemaining(
+      lock,
+      clearedByColor(
+        tiles,
+        tiles.filter((t) => t.id !== 1),
+      ),
+    ),
+    1,
+  );
+  assert.equal(lockRemaining(lock, clearedByColor(tiles, [lock, tiles[3]])), 0);
+  assert.equal(isLocked(lock, clearedByColor(tiles, [lock, tiles[3]])), false);
+});

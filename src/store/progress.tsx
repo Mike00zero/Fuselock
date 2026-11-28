@@ -1,0 +1,131 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+
+import { dateKey } from '@/game/engine';
+
+// Kept from the app's earlier name so saved progress isn't lost.
+const STORAGE_KEY = 'unjam.progress.v1';
+
+export const PRO_DAILY_HINTS = 3;
+
+export type DailyResult = {
+  date: string;
+  moves: number;
+  mistakes: number;
+  seconds: number;
+  /** Order each cell was cleared in (row-major, -1 for empty), for the share grid. */
+  clearOrder: number[];
+  size: number;
+};
+
+export type Progress = {
+  /** Highest level the player may play. */
+  unlocked: number;
+  /** Best stars per level number. */
+  stars: Record<number, number>;
+  streak: number;
+  lastDailyDate: string | null;
+  daily: DailyResult | null;
+  isPro: boolean;
+  /** Pro's free hints left today, and the day they were counted for. */
+  freeHints: number;
+  freeHintsDate: string | null;
+};
+
+const initial: Progress = {
+  unlocked: 1,
+  stars: {},
+  streak: 0,
+  lastDailyDate: null,
+  daily: null,
+  isPro: false,
+  freeHints: PRO_DAILY_HINTS,
+  freeHintsDate: null,
+};
+
+type ProgressApi = {
+  progress: Progress;
+  ready: boolean;
+  completeLevel: (level: number, stars: number) => void;
+  completeDaily: (result: DailyResult) => void;
+  setPro: (isPro: boolean) => void;
+  /** Uses one of Pro's free hints. Returns false when none are left. */
+  spendFreeHint: () => boolean;
+  freeHintsLeft: number;
+  resetProgress: () => void;
+};
+
+const ProgressContext = createContext<ProgressApi | null>(null);
+
+export function ProgressProvider({ children }: { children: ReactNode }) {
+  const [progress, setProgress] = useState<Progress>(initial);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (raw) setProgress({ ...initial, ...JSON.parse(raw) });
+      })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
+
+  const update = useCallback((fn: (p: Progress) => Progress) => {
+    setProgress((prev) => {
+      const next = fn(prev);
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const today = dateKey(new Date());
+  const freeHintsLeft = progress.freeHintsDate === today ? progress.freeHints : PRO_DAILY_HINTS;
+
+  const api = useMemo<ProgressApi>(
+    () => ({
+      progress,
+      ready,
+      freeHintsLeft,
+      completeLevel: (level, stars) =>
+        update((p) => ({
+          ...p,
+          unlocked: Math.max(p.unlocked, level + 1),
+          stars: { ...p.stars, [level]: Math.max(p.stars[level] ?? 0, stars) },
+        })),
+      completeDaily: (result) =>
+        update((p) => {
+          if (p.lastDailyDate === result.date) return p;
+          const yesterday = new Date();
+          yesterday.setDate(yesterday.getDate() - 1);
+          const continues = p.lastDailyDate === dateKey(yesterday);
+          return { ...p, daily: result, lastDailyDate: result.date, streak: continues ? p.streak + 1 : 1 };
+        }),
+      setPro: (isPro) => update((p) => ({ ...p, isPro })),
+      spendFreeHint: () => {
+        if (!progress.isPro || freeHintsLeft <= 0) return false;
+        update((p) => ({ ...p, freeHints: freeHintsLeft - 1, freeHintsDate: today }));
+        return true;
+      },
+      resetProgress: () => update(() => initial),
+    }),
+    [progress, ready, freeHintsLeft, today, update],
+  );
+
+  return <ProgressContext.Provider value={api}>{children}</ProgressContext.Provider>;
+}
+
+export function useProgress() {
+  const ctx = useContext(ProgressContext);
+  if (!ctx) throw new Error('useProgress must be used inside ProgressProvider');
+  return ctx;
+}
+
+/** Streak as the player sees it: it lapses if they missed yesterday's Daily Fuse. */
+export function displayStreak(p: Progress): number {
+  if (!p.lastDailyDate) return 0;
+  const today = dateKey(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (p.lastDailyDate === today || p.lastDailyDate === dateKey(yesterday)) return p.streak;
+  return 0;
+}
