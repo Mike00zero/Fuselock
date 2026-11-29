@@ -82,9 +82,9 @@ export type Level = {
   tiles: Tile[];
   /** A known order of tile ids that clears the board (ignores chains, locks and fuses). */
   solution: number[];
-  /** A winning order of taps that respects chains, locks and fuse deadlines; used for hints. */
+  /** A winning order of taps (merges included) that respects every rule; used for hints. */
   plan: number[];
-  /** Most moves allowed (taps plus undos). */
+  /** Most moves allowed. Every tap that clears a tile is a move, even if undone; merges are free. */
   moveLimit: number;
 };
 
@@ -186,17 +186,100 @@ export function mergeInto(front: Tile, back: Tile): Tile {
   return block;
 }
 
-/** Any tile that can leave right now, for the Hint button. Prefers the solution order. */
-export function findHint(level: Level, remaining: Tile[]): Tile | null {
-  const cleared = clearedByColor(level.tiles, remaining);
-  const tappable = (t: Tile) => !t.chain && !isLocked(t, cleared) && canExit(level.size, remaining, t);
-  const left = new Set(remaining.map((t) => t.id));
-  for (const id of level.plan) {
-    if (!left.has(id)) continue;
-    const tile = remaining.find((t) => t.id === id)!;
-    if (tappable(tile)) return tile;
+/** What one tap does: a tile leaves (exit) or slides into the tile ahead (merge). */
+export type TapResult = {
+  kind: 'exit' | 'merge';
+  /** For a merge: the tile merged into, and the block it became. */
+  into?: Tile;
+  block?: Tile;
+  /** Tiles on the board right after the tap, before any chain reaction. */
+  next: Tile[];
+  /** Chain tiles set off, wave by wave. */
+  waves: Tile[][];
+  /** Tiles on the board once everything settles. */
+  left: Tile[];
+};
+
+/**
+ * Plays one tap by the rules, or returns null if it does nothing useful (a chain or locked
+ * tile, or a blocked tile with nothing to merge into, which counts as a mistake).
+ */
+export function applyTap(size: number, all: Tile[], tiles: Tile[], tile: Tile): TapResult | null {
+  const cleared = clearedByColor(all, tiles);
+  if (tile.chain || isLocked(tile, cleared)) return null;
+  let next: Tile[];
+  let into: Tile | undefined;
+  let block: Tile | undefined;
+  if (canExit(size, tiles, tile)) {
+    next = tiles.filter((t) => t.id !== tile.id);
+  } else {
+    into = mergeTarget(size, tiles, tile, cleared) ?? undefined;
+    if (!into) return null;
+    block = mergeInto(into, tile);
+    next = tiles.filter((t) => t.id !== tile.id).map((t) => (t.id === block!.id ? block! : t));
   }
-  return remaining.find(tappable) ?? null;
+  const waves = resolveChains(size, next);
+  const gone = new Set(waves.flat().map((t) => t.id));
+  const left = next.filter((t) => !gone.has(t.id));
+  return { kind: block ? 'merge' : 'exit', into, block, next, waves, left };
+}
+
+/**
+ * The fewest moves that could still clear the board. Each tile needs a tap to leave, unless
+ * it merges into another (merges are free). A tile can only ever merge if a tile of its
+ * color and direction is somewhere ahead in its line: tiles never move except to leave, so
+ * once the last one ahead is gone, that tile's chance to merge is gone for good.
+ */
+export function minTapsLeft(size: number, tiles: Tile[]): number {
+  const at = new Map(tiles.map((t) => [t.row * size + t.col, t]));
+  let taps = 0;
+  for (const t of tiles) {
+    if (t.chain) continue; // chain tiles leave by themselves
+    const [dr, dc] = STEP[t.dir];
+    let r = t.row + dr;
+    let c = t.col + dc;
+    let canMerge = false;
+    while (!canMerge && r >= 0 && r < size && c >= 0 && c < size) {
+      const ahead = at.get(r * size + c);
+      canMerge = !!ahead && ahead.dir === t.dir && !ahead.chain;
+      r += dr;
+      c += dc;
+    }
+    if (!canMerge) taps++;
+  }
+  return taps;
+}
+
+/** Tiles that can leave right now, and which of them don't throw away a merge. */
+function exitChoices(size: number, all: Tile[], tiles: Tile[]) {
+  const cleared = clearedByColor(all, tiles);
+  const exits = tiles.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(size, tiles, t));
+  const best = minTapsLeft(size, tiles) - 1;
+  const keepsMerges = (t: Tile) => minTapsLeft(size, applyTap(size, all, tiles, t)!.left) === best;
+  return { exits, keepsMerges };
+}
+
+/** A merge available right now, if any. Merging is free and never hurts, so it's always a good move. */
+function anyMerge(size: number, all: Tile[], tiles: Tile[]): Tile | null {
+  const cleared = clearedByColor(all, tiles);
+  return (
+    tiles.find(
+      (t) => !t.chain && !isLocked(t, cleared) && !canExit(size, tiles, t) && mergeTarget(size, tiles, t, cleared),
+    ) ?? null
+  );
+}
+
+/**
+ * A good tap for the Hint button: any merge first (free), then a tile that can leave without
+ * wasting a merge, following the level's plan where it can.
+ */
+export function findHint(level: Level, remaining: Tile[]): Tile | null {
+  const merge = anyMerge(level.size, level.tiles, remaining);
+  if (merge) return merge;
+  const { exits, keepsMerges } = exitChoices(level.size, level.tiles, remaining);
+  const ids = new Set(exits.map((t) => t.id));
+  const planned = level.plan.filter((id) => ids.has(id)).map((id) => exits.find((t) => t.id === id)!);
+  return planned.find(keepsMerges) ?? exits.find(keepsMerges) ?? planned[0] ?? exits[0] ?? null;
 }
 
 /**
@@ -230,7 +313,7 @@ export type Difficulty = {
   /** How many fuse tiles, and how many spare moves each fuse allows beyond a winning route. */
   fuses: number;
   fuseSlack: number;
-  /** Spare moves beyond the taps the level needs (Undo spends them). */
+  /** Spare moves beyond what a careful play-through needs. */
   moveAllowance: number;
 };
 
@@ -253,8 +336,8 @@ export function difficultyFor(n: number): Difficulty {
   const chain = n >= CHAIN_START_LEVEL;
   const fuse = n >= FUSE_START_LEVEL;
   const lock = n >= LOCK_START_LEVEL;
-  if (n <= 3) return { size: 4, fill: 0.6, tangle: 0.2, chain: 0, ...noLocks, ...noFuses, moveAllowance: 5 };
-  if (n <= 10) return { size: 5, fill: 0.7, tangle: 0.4, chain: 0, ...noLocks, ...noFuses, moveAllowance: 5 };
+  if (n <= 3) return { size: 4, fill: 0.6, tangle: 0.2, chain: 0, ...noLocks, ...noFuses, moveAllowance: 3 };
+  if (n <= 10) return { size: 5, fill: 0.7, tangle: 0.4, chain: 0, ...noLocks, ...noFuses, moveAllowance: 2 };
   if (n <= 25)
     return {
       size: 6,
@@ -263,7 +346,7 @@ export function difficultyFor(n: number): Difficulty {
       chain: chain ? 0.25 : 0,
       ...noLocks,
       ...(fuse ? { fuses: 1, fuseSlack: 3 } : noFuses), // a gentle first taste of fuses
-      moveAllowance: 3,
+      moveAllowance: 1,
     };
   if (n <= 60)
     return {
@@ -274,7 +357,7 @@ export function difficultyFor(n: number): Difficulty {
       ...(lock ? { locks: 2, maxLock: 4 } : noLocks),
       fuses: 1,
       fuseSlack: 2,
-      moveAllowance: 3,
+      moveAllowance: 1,
     };
   if (n <= 90)
     return {
@@ -286,7 +369,7 @@ export function difficultyFor(n: number): Difficulty {
       maxLock: 5,
       fuses: 1,
       fuseSlack: 2,
-      moveAllowance: 3,
+      moveAllowance: 1,
     };
   return {
     size: 8,
@@ -297,7 +380,7 @@ export function difficultyFor(n: number): Difficulty {
     maxLock: 5,
     fuses: 2,
     fuseSlack: 1,
-    moveAllowance: 3,
+    moveAllowance: 1,
   };
 }
 
@@ -310,7 +393,7 @@ export const DAILY_DIFFICULTY: Difficulty = {
   maxLock: 4,
   fuses: 1,
   fuseSlack: 2,
-  moveAllowance: 3,
+  moveAllowance: 1,
 };
 
 /**
@@ -364,11 +447,14 @@ export function generateLevel(seed: number, difficulty: Difficulty): Level {
         ).slice(0, fuses)
       : [];
   const route = playRoute(size, tiles, fuseTiles);
-  for (const t of fuseTiles) t.fuse = route.removedAt.get(t.id)! + fuseSlack;
+  // At least 3 moves, so a fuse never feels like a trick. A later deadline only makes it easier.
+  for (const t of fuseTiles) t.fuse = Math.max(3, route.removedAt.get(t.id)! + fuseSlack);
 
-  const taps = tiles.filter((t) => !t.chain).length;
+  // The move limit is what the careful play-through needed, plus a little spare. That
+  // play-through merges a lot, so a player who clears tiles in a careless order (losing
+  // merges) runs out of moves.
   const solution = tiles.map((t) => t.id).reverse();
-  return { size, tiles, solution, plan: route.plan, moveLimit: taps + moveAllowance };
+  return { size, tiles, solution, plan: route.plan, moveLimit: route.moves + moveAllowance };
 }
 
 /** Every tile that must leave before `tile` can: the ones in its path, then theirs, and so on. */
@@ -395,38 +481,51 @@ export function blockersOf(size: number, tiles: Tile[], tile: Tile): Tile[] {
 }
 
 /**
- * Plays the level like a careful player: work toward each target tile in turn (clearing its
- * blockers, then the tile itself), otherwise tap any legal tile. Respects chains and locks.
- * Returns the taps made and the move each tile left the board on.
+ * Plays the level like a careful player: merge whenever possible (free), work toward each
+ * target tile in turn (clearing its blockers, then the tile itself), and otherwise clear
+ * tiles that don't throw away a merge. Respects chains and locks. Returns every tap made
+ * (merges included), the moves used (merges are free), and the move each tile left on.
  */
 export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
   let left = [...tiles];
   let moves = 0;
+  let merges = 0;
   const plan: number[] = [];
   const removedAt = new Map<number, number>();
   const pending = [...targets];
+  const play = (tile: Tile) => {
+    const result = applyTap(size, tiles, left, tile)!;
+    plan.push(tile.id);
+    if (result.kind === 'exit') {
+      moves++;
+      for (const m of membersOf(tile)) removedAt.set(m.id, moves);
+    } else {
+      merges++;
+    }
+    for (const t of result.waves.flat()) removedAt.set(t.id, moves);
+    left = result.left;
+  };
   while (left.length) {
-    const cleared = clearedByColor(tiles, left);
-    const tappable = left.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(size, left, t));
-    if (!tappable.length) break; // Can't happen: lock rule guarantees a legal tap.
-    while (pending.length && !left.some((t) => t.id === pending[0].id)) pending.shift();
-    let pick = tappable[0];
+    const merge = anyMerge(size, tiles, left);
+    if (merge) {
+      play(merge);
+      continue;
+    }
+    const { exits, keepsMerges } = exitChoices(size, tiles, left);
+    if (!exits.length) break; // Can't happen: lock rule guarantees a legal tap.
+    while (pending.length && !left.some((t) => t.id === pending[0].id || t.merged?.some((m) => m.id === pending[0].id))) {
+      pending.shift();
+    }
+    let pool = exits;
     if (pending.length) {
-      const goal = left.find((t) => t.id === pending[0].id)!;
+      const goal = left.find((t) => membersOf(t).some((m) => m.id === pending[0].id))!;
       const wanted = new Set([goal.id, ...blockersOf(size, left, goal).map((t) => t.id)]);
-      pick = tappable.find((t) => wanted.has(t.id)) ?? pick;
+      const toward = exits.filter((t) => wanted.has(t.id));
+      if (toward.length) pool = toward;
     }
-    moves++;
-    plan.push(pick.id);
-    removedAt.set(pick.id, moves);
-    left = left.filter((t) => t.id !== pick.id);
-    for (const wave of resolveChains(size, left)) {
-      for (const t of wave) removedAt.set(t.id, moves);
-      const gone = new Set(wave.map((t) => t.id));
-      left = left.filter((t) => !gone.has(t.id));
-    }
+    play(pool.find(keepsMerges) ?? pool[0]);
   }
-  return { plan, removedAt, moves };
+  return { plan, removedAt, moves, merges };
 }
 
 /**

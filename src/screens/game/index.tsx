@@ -47,7 +47,7 @@ export function GameScreen(props: Props) {
     tip !== '' || !last
       ? null
       : last.kind === 'merge'
-        ? `Merged ×${last.size}! Clear the block for ${last.size}× points.`
+        ? `Merged ×${last.size}! Free move, and ${last.size}× points when it clears.`
         : last.size > 1
           ? `×${last.size} block cleared! +${last.points}`
           : last.combo >= 2
@@ -143,7 +143,7 @@ export function GameScreen(props: Props) {
       <View style={styles.stats}>
         <Stat label="Score" value={game.score.toLocaleString()} />
         <Stat label="Tiles" value={String(game.remaining.reduce((n, t) => n + weightOf(t), 0))} />
-        <Stat label="Moves" value={`${game.moves}/${game.moveLimit}`} warn={game.moveLimit - game.moves <= 3} />
+        <Stat label="Moves" value={`${game.moves}/${game.moveLimit}`} warn={game.moveLimit - game.moves <= 2} />
         <Stat
           label="Mistakes"
           value={`${game.mistakes}/${game.mistakeCap}`}
@@ -255,7 +255,7 @@ export function GameScreen(props: Props) {
             {game.canContinue && (
               <Button tone="primary" style={{ alignSelf: 'stretch', gap: 2 }} onPress={onContinue}>
                 <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: colors.ink }}>
-                  {FAIL_COPY[game.failed].continue}
+                  {FAIL_COPY[game.failed].continue.replace('{n}', String(game.continueMoves))}
                 </Txt>
                 <Txt style={{ fontFamily: fonts.bodySemi, fontSize: 12, color: colors.ink }}>
                   {progress.isPro ? 'Free with Pro' : 'Watch an ad'}
@@ -285,15 +285,20 @@ const FAIL_COPY: Record<FailReason, { title: string; body: string; continue: str
   },
   moves: {
     title: 'Out of moves',
-    body: 'Every tap and every Undo uses a move. Plan before you undo.',
-    continue: `Keep going (+${CONTINUE_BONUS.moves} moves)`,
+    body: 'Every clear uses a move, even if you undo it. Merges are free, so merge before you clear.',
+    continue: 'Keep going (+{n} moves)',
+  },
+  stuck: {
+    title: 'Stuck!',
+    body: 'There’s no way to clear the board in the moves left. A tile you cleared was needed for a merge.',
+    continue: 'Keep going (+{n} moves)',
   },
 };
 
 function introFor(levelNumber: number | null) {
-  if (levelNumber === 1) return `Tap an arrow to slide it off. ${MAX_MISTAKES} mistakes and you’re out.`;
+  if (levelNumber === 1) return `Tap an arrow to slide it off. Watch your moves, and ${MAX_MISTAKES} mistakes and you’re out.`;
   if (levelNumber === MERGE_START_LEVEL)
-    return 'New: tap an arrow stuck behind the same color to merge them. Bigger blocks score more.';
+    return 'Merge: tap an arrow stuck behind its own color. Merges are free, and you’ll need them to beat the move limit.';
   if (levelNumber === CHAIN_START_LEVEL)
     return 'New: chain tiles (double arrows) launch by themselves once their path is clear.';
   if (levelNumber === LOCK_START_LEVEL)

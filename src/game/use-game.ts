@@ -3,17 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import {
+  applyTap,
   burntFuse,
-  canExit,
   clearedByColor,
   findHint,
   isLocked,
   MAX_MISTAKES,
   membersOf,
-  mergeInto,
-  mergeTarget,
+  minTapsLeft,
   pointsFor,
-  resolveChains,
   type Level,
   type Tile,
 } from './engine';
@@ -31,6 +29,8 @@ type Move = {
   /** For a merge: the tile it merged into, before and after. */
   merge?: { before: Tile; after: Tile };
   points: number;
+  /** Moves this tap used: 1 to clear a tile, 0 to merge. */
+  cost: 0 | 1;
 };
 
 /** What the last move did, for the message under the board. */
@@ -39,7 +39,8 @@ export type LastMove = { kind: 'merge'; size: number } | { kind: 'clear'; size: 
 /** What one continue (after watching an ad, or free with Pro) gives back. */
 export const CONTINUE_BONUS = { mistakes: 1, fuseMoves: 3, moves: 5 } as const;
 
-export type FailReason = 'mistakes' | 'fuse' | 'moves';
+/** `stuck`: the board can no longer be cleared in the moves left (usually a merge was lost). */
+export type FailReason = 'mistakes' | 'fuse' | 'moves' | 'stuck';
 
 function haptic(kind: 'tap' | 'chain' | 'blocked' | 'win' | 'fail') {
   if (Platform.OS === 'web') return;
@@ -51,9 +52,9 @@ function haptic(kind: 'tap' | 'chain' | 'blocked' | 'win' | 'fail') {
 
 type Live = {
   remaining: Tile[];
-  /** Taps that removed tiles (Undo takes them back); drives fuses. */
+  /** Moves not undone; drives fuses. */
   movesMade: number;
-  /** Moves shown to the player and checked against the move limit: taps plus undos. */
+  /** Moves shown to the player and checked against the move limit. Undo doesn't give them back. */
   moves: number;
   mistakes: number;
   score: number;
@@ -147,7 +148,7 @@ export function useGame(level: Level) {
     haptic('fail');
   }, []);
 
-  /** After a move settles: win, burnt fuse, or out of moves. */
+  /** After a move settles: win, burnt fuse, out of moves, or no longer winnable in time. */
   const settle = useCallback(
     (state: Live) => {
       if (state.remaining.length === 0) {
@@ -158,9 +159,11 @@ export function useGame(level: Level) {
         lose('fuse');
       } else if (state.moves >= limits.current.moveLimit) {
         lose('moves');
+      } else if (state.moves + minTapsLeft(level.size, state.remaining) > limits.current.moveLimit) {
+        lose('stuck');
       }
     },
-    [lose],
+    [level.size, lose],
   );
 
   const tap = useCallback(
@@ -171,9 +174,8 @@ export function useGame(level: Level) {
       const current = now.remaining.find((t) => t.id === tile.id);
       if (!current) return; // already gone
 
-      const clears = canExit(level.size, now.remaining, current);
-      const into = clears ? null : mergeTarget(level.size, now.remaining, current, cleared);
-      if (!clears && !into) {
+      const result = applyTap(level.size, level.tiles, now.remaining, current);
+      if (!result) {
         const count = now.mistakes + 1;
         live.current = { ...now, mistakes: count };
         setMistakes(count);
@@ -184,22 +186,18 @@ export function useGame(level: Level) {
         return;
       }
 
-      // A clear takes the tile off the board. A merge slides it into the tile ahead, which
-      // becomes one bigger block. Either one can free a chain tile.
-      const block = into ? mergeInto(into, current) : null;
-      const next = now.remaining
-        .filter((t) => t.id !== current.id)
-        .map((t) => (block && t.id === block.id ? block : t));
-      const waves = resolveChains(level.size, next);
+      // A clear takes the tile off the board and uses a move. A merge slides it into the
+      // tile ahead, which becomes one bigger block, for free. Either can free a chain tile.
+      const { block, into, next, waves } = result;
       const launched = waves.flat();
-      const gone = new Set(launched.map((t) => t.id));
+      const cost = block ? 0 : 1;
       const points = (block ? 0 : pointsFor(current)) + launched.reduce((sum, t) => sum + pointsFor(t), 0);
       const delay = block ? MERGE_MS : 0;
       const after: Live = {
         ...now,
-        remaining: next.filter((t) => !gone.has(t.id)),
-        movesMade: now.movesMade + 1,
-        moves: now.moves + 1,
+        remaining: result.left,
+        movesMade: now.movesMade + cost,
+        moves: now.moves + cost,
         score: now.score + points,
         cascading: delay > 0 || waves.length > 0,
       };
@@ -207,7 +205,10 @@ export function useGame(level: Level) {
 
       // While merging, the sliding tile stays drawn until it reaches the block.
       setRemaining(block ? [...next, current] : next);
-      setHistory((h) => [...h, { removed: [current, ...launched], merge: block ? { before: into!, after: block } : undefined, points }]);
+      setHistory((h) => [
+        ...h,
+        { removed: [current, ...launched], merge: block ? { before: into!, after: block } : undefined, points, cost },
+      ]);
       setMoves(after.moves);
       setScore(after.score);
       setHintId(null);
@@ -249,8 +250,10 @@ export function useGame(level: Level) {
   );
 
   const moveLimit = level.moveLimit + extraMoves;
-  // Undo costs a move, so it's off when it would use the last one.
-  const canUndo = history.length > 0 && !finishedAt && !failed && !cascading && moves + 1 < moveLimit;
+  // Undo puts the board back but not the move it used, so undoing doesn't beat the move limit.
+  const canUndo = history.length > 0 && !finishedAt && !failed && !cascading;
+  /** Moves a continue adds: the usual bonus, or enough to make the board winnable again. */
+  const continueMoves = Math.max(CONTINUE_BONUS.moves, moves + minTapsLeft(level.size, remaining) - moveLimit + 2);
 
   const undo = useCallback(() => {
     if (!canUndo) return;
@@ -263,13 +266,11 @@ export function useGame(level: Level) {
     live.current = {
       ...now,
       remaining: restore(now.remaining),
-      movesMade: now.movesMade - 1,
-      moves: now.moves + 1,
+      movesMade: now.movesMade - last.cost,
       score: now.score - last.points,
     };
     setHistory((h) => h.slice(0, -1));
     setRemaining(restore);
-    setMoves(now.moves + 1);
     setScore(live.current.score);
     setHintId(null);
     setLastMove(null);
@@ -285,13 +286,13 @@ export function useGame(level: Level) {
       limits.current.fuseBonus += CONTINUE_BONUS.fuseMoves;
       setFuseBonus(limits.current.fuseBonus);
     } else {
-      limits.current.moveLimit += CONTINUE_BONUS.moves;
-      setExtraMoves((x) => x + CONTINUE_BONUS.moves);
+      limits.current.moveLimit += continueMoves;
+      setExtraMoves((x) => x + continueMoves);
     }
     live.current = { ...live.current, over: false };
     setContinued(true);
     setFailed(null);
-  }, [continued, failed]);
+  }, [continued, continueMoves, failed]);
 
   /** Highlights a tile that can leave now. Call after the player earned the hint. */
   const revealHint = useCallback(() => {
@@ -325,10 +326,11 @@ export function useGame(level: Level) {
     lastMove,
     merging,
     /** Moves that count toward burning fuses (Undo takes them back). */
-    movesMade: history.length,
+    movesMade: history.reduce((n, m) => n + m.cost, 0),
     won: finishedAt !== null,
     failed,
     canContinue: failed !== null && !continued,
+    continueMoves,
     seconds: finishedAt ? Math.round((finishedAt - startedAt) / 1000) : 0,
     canUndo,
     tap,

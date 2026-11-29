@@ -43,7 +43,7 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 ## Merging and score
 
 - **Merging:** tap a blocked tile, and if the first tile in its path has the same color and direction (empty cells between them are fine), it slides up and merges into that tile instead of counting as a mistake. The block shows ×N and leaves as one once its path is clear. You can't merge into chain tiles or tiles that are still locked. A block keeps its members' earliest fuse deadline. Rules are in `mergeTarget` and `mergeInto`.
-- **Moves:** every tap is one move, merges included, so a block of N tiles costs N moves in total, the same as clearing those tiles one by one. The move limit is unchanged.
+- **Moves:** merges are free. Only clearing a tile (or block) uses a move, so a block of N tiles costs 1 move instead of N. This is what makes the move limit bite: the order you clear tiles in matters, because clearing a tile too early can throw away a merge that needed it.
 - **Locks:** tiles inside a block count toward a lock only when the block leaves the board.
 - **Safety:** merging can never get a level stuck. The tapped tile was waiting on the tile ahead anyway, so merging is the same as removing it right after that tile, except its cell frees up sooner. A random-play test with merges mixed in checks 300 levels plus 120 Daily Fuses.
 - **Score:** a tile is worth 10 points, and a block of N tiles is worth N × N × 10 (×2 = 40, ×3 = 90). Chain tiles score too. Undo takes the points back. The best score for each level is saved (`bestScores`), and the Daily Fuse result and share text include the score. Stars still come from mistakes.
@@ -52,10 +52,11 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 ## Ways to lose
 
 - **Mistakes:** the level is lost on the 4th blocked tap (`MAX_MISTAKES` in `engine.ts`).
-- **Move limit:** taps the level needs plus a few spare (`moveAllowance` in `difficultyFor`). Undo costs a move, and is disabled when it would use the last one.
+- **Move limit:** the moves a careful play-through needs, plus a small spare (`moveAllowance` in `difficultyFor`: 3 for levels 1–3, 2 for levels 4–10, then 1). The careful play-through (`playRoute`) merges whenever it can and avoids clears that waste a merge, so careless play runs out. A test checks that more than 80% of levels from 11 on can't be finished without merging. Undo puts the board back but not the move it used.
+- **Stuck:** after every move, `minTapsLeft` works out the fewest moves that could still clear the board. A tile can only merge if a tile of its color and direction is still ahead in its line, since tiles never move except to leave. If the moves used plus that minimum are more than the limit, the level is lost straight away with a "Stuck!" popup, instead of making the player play out a lost board. A test checks the minimum is never too high, so the popup never fires on a board that can still be won.
 - **Fuse tiles** (dark ring plus countdown, from level 20 and in the Daily Fuse) must be cleared before the countdown reaches 0. The generator plays a winning route that goes for each fuse (`playRoute`) and sets the deadline to that move plus `fuseSlack`, so every fuse level can be won but wasted moves get punished. Hints follow that route.
 
-After losing, the player can try again or continue once (`CONTINUE_BONUS` in `use-game.ts`): +1 mistake, +3 fuse moves or +5 moves. Continuing costs a rewarded ad, or is free with Pro.
+After losing, the player can try again or continue once (`CONTINUE_BONUS` in `use-game.ts`): +1 mistake, +3 fuse moves or +5 moves. Continuing costs a rewarded ad, or is free with Pro. When out of moves or stuck, continuing adds 5 moves, or enough to make the board winnable again if that's more.
 
 ## Going live with ads and Pro
 

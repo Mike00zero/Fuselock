@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  applyTap,
   blockersOf,
   burntFuse,
   canExit,
@@ -24,6 +25,7 @@ import {
   membersOf,
   mergeInto,
   mergeTarget,
+  minTapsLeft,
   pointsFor,
   starsFor,
   weightOf,
@@ -69,11 +71,10 @@ test('blocked tiles cannot exit and facing tiles deadlock', () => {
   assert.equal(isSolvable(2, tiles), false);
 });
 
-test('hint returns a tile that can actually leave', () => {
+test('hint returns a tile that can actually leave or merge', () => {
   const level = generateLevel(levelSeed(40), difficultyFor(40));
   const hint = findHint(level, level.tiles);
-  assert.ok(hint);
-  assert.ok(canExit(level.size, level.tiles, hint!));
+  assert.ok(hint && applyTap(level.size, level.tiles, level.tiles, hint));
 });
 
 test('stars', () => {
@@ -232,18 +233,12 @@ function followPlan(level: ReturnType<typeof generateLevel>, label: string) {
   for (const id of level.plan) {
     const tile = left.find((t) => t.id === id);
     assert.ok(tile, `${label}: plan taps tile ${id} that is already gone`);
-    assert.ok(
-      !tile!.chain && !isLocked(tile!, clearedByColor(level.tiles, left)),
-      `${label}: plan taps an untappable tile`,
-    );
-    assert.ok(canExit(level.size, left, tile!), `${label}: plan taps blocked tile ${id}`);
-    left = left.filter((t) => t.id !== id);
-    moves++;
-    for (const wave of resolveChains(level.size, left)) {
-      const gone = new Set(wave.map((t) => t.id));
-      left = left.filter((t) => !gone.has(t.id));
-    }
+    const result = applyTap(level.size, level.tiles, left, tile!);
+    assert.ok(result, `${label}: plan taps tile ${id}, which does nothing`);
+    if (result!.kind === 'exit') moves++;
+    left = result!.left;
     assert.equal(burntFuse(left, moves), null, `${label}: a fuse burned out on move ${moves}`);
+    assert.ok(moves + minTapsLeft(level.size, left) <= level.moveLimit, `${label}: plan would be called stuck`);
   }
   assert.equal(left.length, 0, `${label}: plan leaves ${left.length} tiles`);
   assert.ok(moves <= level.moveLimit, `${label}: plan needs ${moves} moves, limit ${level.moveLimit}`);
@@ -257,12 +252,60 @@ test('every level and Daily Fuse can be won within its move limit and fuse deadl
   }
 });
 
-test('move limit is the taps needed plus the spare allowance', () => {
+test('move limit is the careful play-through plus the spare allowance', () => {
   for (const n of [1, 12, 40, 75, 150]) {
     const level = generateLevel(levelSeed(n), difficultyFor(n));
-    const taps = level.tiles.filter((t) => !t.chain).length;
-    assert.equal(level.moveLimit, taps + difficultyFor(n).moveAllowance);
+    assert.equal(level.moveLimit, followPlan(level, `level ${n}`) + difficultyFor(n).moveAllowance);
   }
+});
+
+test('the stuck check never fires on a board that can still be won in time', () => {
+  // minTapsLeft must be a true lower bound: from any position reached in play, the rest of
+  // the game always takes at least that many moves.
+  for (let n = 1; n <= 150; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    for (let seed = 1; seed <= 4; seed++) {
+      const rand = createRng(seed);
+      let left = [...level.tiles];
+      const bounds: number[] = [];
+      const movesAt: number[] = [];
+      let moves = 0;
+      while (left.length) {
+        bounds.push(minTapsLeft(level.size, left));
+        movesAt.push(moves);
+        const options = left.map((t) => applyTap(level.size, level.tiles, left, t)).filter((r) => r !== null);
+        const pick = options[Math.floor(rand() * options.length)]!;
+        if (pick.kind === 'exit') moves++;
+        left = pick.left;
+      }
+      bounds.forEach((b, i) => assert.ok(moves - movesAt[i] >= b, `level ${n}: bound ${b} too high`));
+    }
+  }
+});
+
+test('careless play that ignores merges runs out of moves on most levels', () => {
+  let short = 0;
+  let total = 0;
+  for (let n = 11; n <= 210; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    // Never merging: every non-chain tile costs a move.
+    const taps = level.tiles.filter((t) => !t.chain).length;
+    total++;
+    if (taps > level.moveLimit) short++;
+  }
+  assert.ok(short / total > 0.8, `only ${short} of ${total} levels need merges`);
+});
+
+test('minTapsLeft counts tiles that can never merge', () => {
+  // Row: R R . L  -> the first R can merge into the second; the L can't merge with anything.
+  const tiles: Tile[] = [
+    { id: 1, row: 0, col: 0, dir: 'R' },
+    { id: 2, row: 0, col: 1, dir: 'R' },
+    { id: 3, row: 1, col: 3, dir: 'L' },
+  ];
+  assert.equal(minTapsLeft(4, tiles), 2);
+  // Clear the front R first (1 move) and the back one loses its merge: 1 + 2 = 3 moves in all.
+  assert.equal(1 + minTapsLeft(4, [tiles[0], tiles[2]]), 3);
 });
 
 test('fuse tiles only appear from their start level, buried, never chained or locked', () => {
