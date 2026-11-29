@@ -5,7 +5,7 @@ import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Board } from '@/components/board';
-import { BackIcon, HintIcon, RestartIcon, StarIcon, UndoIcon } from '@/components/icons';
+import { BackIcon, HintIcon, RestartIcon, SoundIcon, StarIcon, UndoIcon } from '@/components/icons';
 import { Button, IconButton, Txt } from '@/components/ui';
 import {
   CHAIN_START_LEVEL,
@@ -23,6 +23,7 @@ import {
 } from '@/game/engine';
 import { CONTINUE_BONUS, useGame, type FailReason } from '@/game/use-game';
 import { maybeShowInterstitial, showRewardedAd } from '@/monetization';
+import { playSound, setSoundEnabled } from '@/sound';
 import { useProgress } from '@/store/progress';
 import { colors, colorTilesLeft, fonts, radius } from '@/theme';
 import { plural } from '@/utils/plural';
@@ -33,7 +34,7 @@ type Props =
 export function GameScreen(props: Props) {
   const { level } = props;
   const game = useGame(level);
-  const { progress, completeLevel, completeDaily, spendFreeHint, freeHintsLeft } = useProgress();
+  const { progress, completeLevel, completeDaily, spendFreeHint, freeHintsLeft, setSoundOn } = useProgress();
   const introTip = introFor(props.mode === 'level' ? props.levelNumber : null);
   const [tip, setTip] = useState(introTip);
   const [loadingHint, setLoadingHint] = useState(false);
@@ -137,7 +138,18 @@ export function GameScreen(props: Props) {
           <Txt variant="label">{subtitle}</Txt>
           <Txt style={{ fontFamily: fonts.display, fontSize: 26 }}>{title}</Txt>
         </View>
-        <View style={{ width: 44 }} />
+        <IconButton
+          label={progress.soundOn ? 'Turn sound off' : 'Turn sound on'}
+          onPress={() => {
+            const on = !progress.soundOn;
+            setSoundOn(on);
+            if (on) {
+              setSoundEnabled(true);
+              playSound('click'); // so you hear that it's back on
+            }
+          }}>
+          <SoundIcon muted={!progress.soundOn} color={progress.soundOn ? colors.text : colors.muted} />
+        </IconButton>
       </View>
 
       <View style={styles.stats}>

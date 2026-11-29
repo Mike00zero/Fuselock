@@ -7,6 +7,7 @@ import {
   burntFuse,
   clearedByColor,
   findHint,
+  fuseMovesLeft,
   isLocked,
   MAX_MISTAKES,
   membersOf,
@@ -15,6 +16,7 @@ import {
   type Level,
   type Tile,
 } from './engine';
+import { chainSound, mergeSound, playSound } from '@/sound';
 
 /** Gap between chain waves, so a combo reads as a chain reaction. */
 const WAVE_MS = 150;
@@ -146,6 +148,7 @@ export function useGame(level: Level) {
     live.current = { ...live.current, over: true };
     setFailed(reason);
     haptic('fail');
+    playSound('fail');
   }, []);
 
   /** After a move settles: win, burnt fuse, out of moves, or no longer winnable in time. */
@@ -155,12 +158,17 @@ export function useGame(level: Level) {
         live.current = { ...state, over: true };
         setFinishedAt(Date.now());
         haptic('win');
+        playSound('win');
       } else if (burntFuse(state.remaining, state.movesMade, limits.current.fuseBonus)) {
         lose('fuse');
       } else if (state.moves >= limits.current.moveLimit) {
         lose('moves');
       } else if (state.moves + minTapsLeft(level.size, state.remaining) > limits.current.moveLimit) {
         lose('stuck');
+      } else if (
+        state.remaining.some((t) => t.fuse !== undefined && fuseMovesLeft(t, state.movesMade, limits.current.fuseBonus) <= 2)
+      ) {
+        playSound('tick'); // a fuse is about to burn
       }
     },
     [level.size, lose],
@@ -181,6 +189,7 @@ export function useGame(level: Level) {
         setMistakes(count);
         setBlockedId(tile.id);
         haptic('blocked');
+        playSound('blocked');
         later(450, () => setBlockedId(null));
         if (count >= limits.current.mistakeCap) lose('mistakes');
         return;
@@ -202,6 +211,15 @@ export function useGame(level: Level) {
         cascading: delay > 0 || waves.length > 0,
       };
       live.current = after;
+      const lockedIn = (tiles: Tile[]) => {
+        const c = clearedByColor(level.tiles, tiles);
+        return tiles.filter((t) => isLocked(t, c)).length;
+      };
+      const opened = lockedIn(result.left) < lockedIn(now.remaining);
+      const finish = (state: Live) => {
+        if (opened && state.remaining.length) playSound('unlock');
+        settle(state);
+      };
 
       // While merging, the sliding tile stays drawn until it reaches the block.
       setRemaining(block ? [...next, current] : next);
@@ -218,9 +236,10 @@ export function useGame(level: Level) {
           : { kind: 'clear', size: current.merged ? current.merged.length + 1 : 1, points, combo: 1 + launched.length },
       );
       if (after.remaining.length) haptic(block ? 'chain' : 'tap');
+      playSound(block ? mergeSound(block.merged!.length + 1) : current.merged ? 'blockClear' : 'slide');
 
       if (!after.cascading) {
-        settle(after);
+        finish(after);
         return;
       }
 
@@ -238,12 +257,13 @@ export function useGame(level: Level) {
           const waveIds = new Set(wave.map((t) => t.id));
           setRemaining((r) => r.filter((t) => !waveIds.has(t.id)));
           if (i < waves.length - 1 || after.remaining.length) haptic('chain');
+          playSound(chainSound(i + 1));
         });
       });
       later(delay + WAVE_MS * waves.length, () => {
         live.current = { ...live.current, cascading: false };
         setCascading(false);
-        settle(live.current);
+        finish(live.current);
       });
     },
     [later, level.size, level.tiles, lose, settle],
@@ -271,6 +291,7 @@ export function useGame(level: Level) {
     };
     setHistory((h) => h.slice(0, -1));
     setRemaining(restore);
+    playSound('click');
     setScore(live.current.score);
     setHintId(null);
     setLastMove(null);

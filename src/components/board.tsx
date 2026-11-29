@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useEffect, useRef } from "react";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   SlideOutDown,
   SlideOutLeft,
@@ -11,10 +11,10 @@ import Animated, {
   withSequence,
   withTiming,
   ZoomOut,
-} from 'react-native-reanimated';
+} from "react-native-reanimated";
 
-import { ArrowIcon, ChainArrowIcon, LockIcon } from '@/components/icons';
-import { Txt } from '@/components/ui';
+import { ArrowIcon, ChainArrowIcon, LockIcon } from "@/components/icons";
+import { Txt } from "@/components/ui";
 import {
   clearedByColor,
   fuseMovesLeft,
@@ -23,10 +23,18 @@ import {
   type Dir,
   type Level,
   type Tile,
-} from '@/game/engine';
-import { MERGE_MS } from '@/game/use-game';
-import { colors, colorTilesLeft, dirColor, dirName, dirRotation, fonts, radius } from '@/theme';
-import { plural } from '@/utils/plural';
+} from "@/game/engine";
+import { MERGE_MS } from "@/game/use-game";
+import {
+  colors,
+  colorTilesLeft,
+  dirColor,
+  dirName,
+  dirRotation,
+  fonts,
+  radius,
+} from "@/theme";
+import { plural } from "@/utils/plural";
 
 const GAP = 6;
 const PADDING = 12;
@@ -35,9 +43,9 @@ const MAX_WIDTH = 480;
 const EXIT_MS = 260;
 
 function exitFor(dir: Dir) {
-  if (dir === 'U') return SlideOutUp.duration(EXIT_MS);
-  if (dir === 'D') return SlideOutDown.duration(EXIT_MS);
-  if (dir === 'L') return SlideOutLeft.duration(EXIT_MS);
+  if (dir === "U") return SlideOutUp.duration(EXIT_MS);
+  if (dir === "D") return SlideOutDown.duration(EXIT_MS);
+  if (dir === "L") return SlideOutLeft.duration(EXIT_MS);
   return SlideOutRight.duration(EXIT_MS);
 }
 
@@ -55,11 +63,23 @@ type Props = {
   onTap: (tile: Tile) => void;
 };
 
-export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonus, merging, onTap }: Props) {
+export function Board({
+  level,
+  remaining,
+  blockedId,
+  hintId,
+  movesMade,
+  fuseBonus,
+  merging,
+  onTap,
+}: Props) {
   const { width } = useWindowDimensions();
   // Whole-pixel cells in explicit rows: a wrapping grid with fractional widths can push a
   // cell onto the next line on some screen widths, drawing tiles away from their real cell.
-  const cell = Math.floor((Math.min(width - 40, MAX_WIDTH) - PADDING * 2 - GAP * (level.size - 1)) / level.size);
+  const cell = Math.floor(
+    (Math.min(width - 40, MAX_WIDTH) - PADDING * 2 - GAP * (level.size - 1)) /
+      level.size,
+  );
   const byCell = new Map(remaining.map((t) => [t.row * level.size + t.col, t]));
   const cleared = clearedByColor(level.tiles, remaining);
   const rows = Array.from({ length: level.size }, (_, r) => r);
@@ -67,7 +87,10 @@ export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonu
   const into = merging && remaining.find((t) => t.id === merging.intoId);
   const slide =
     slider && into
-      ? { x: (into.col - slider.col) * (cell + GAP), y: (into.row - slider.row) * (cell + GAP) }
+      ? {
+          x: (into.col - slider.col) * (cell + GAP),
+          y: (into.row - slider.row) * (cell + GAP),
+        }
       : null;
 
   return (
@@ -81,7 +104,12 @@ export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonu
             return (
               <View
                 key={i}
-                style={[styles.cell, { width: cell, height: cell }, slider && tile?.id === slider.id && styles.above]}>
+                style={[
+                  styles.cell,
+                  { width: cell, height: cell },
+                  slider && tile?.id === slider.id && styles.above,
+                ]}
+              >
                 <View style={styles.dot} />
                 {tile && (
                   <TileButton
@@ -90,7 +118,11 @@ export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonu
                     blocked={blockedId === tile.id}
                     hinted={hintId === tile.id}
                     locksLeft={lockRemaining(tile, cleared)}
-                    fuseLeft={tile.fuse === undefined ? null : fuseMovesLeft(tile, movesMade, fuseBonus)}
+                    fuseLeft={
+                      tile.fuse === undefined
+                        ? null
+                        : fuseMovesLeft(tile, movesMade, fuseBonus)
+                    }
                     slide={slider && tile.id === slider.id ? slide : null}
                     onPress={() => onTap(tile)}
                   />
@@ -143,7 +175,10 @@ function TileButton({
     if (weight > lastWeight.current) {
       pop.value = withDelay(
         MERGE_MS - 20,
-        withSequence(withTiming(1.16, { duration: 90 }), withTiming(1, { duration: 140 })),
+        withSequence(
+          withTiming(1.16, { duration: 90 }),
+          withTiming(1, { duration: 140 }),
+        ),
       );
     }
     lastWeight.current = weight;
@@ -152,7 +187,7 @@ function TileButton({
   useEffect(() => {
     if (!blocked) return;
     // Nudge toward the blocker, then settle back.
-    const push = tile.dir === 'U' || tile.dir === 'L' ? -6 : 6;
+    const push = tile.dir === "U" || tile.dir === "L" ? -6 : 6;
     shake.value = withSequence(
       withTiming(push, { duration: 60 }),
       withTiming(-push / 2, { duration: 80 }),
@@ -160,7 +195,7 @@ function TileButton({
     );
   }, [blocked, shake, tile.dir]);
 
-  const horizontal = tile.dir === 'L' || tile.dir === 'R';
+  const horizontal = tile.dir === "L" || tile.dir === "R";
   const motion = useAnimatedStyle(() => ({
     transform: [
       { translateX: slideX.value + (horizontal ? shake.value : 0) },
@@ -171,119 +206,183 @@ function TileButton({
 
   return (
     // A merging tile vanishes into its block instead of sliding off the board.
-    <Animated.View exiting={slide ? undefined : exitFor(tile.dir)} style={[StyleSheet.absoluteFill, motion]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${tile.chain ? 'Chain arrow' : weight > 1 ? `Block of ${weight} arrows` : 'Arrow'} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
-        accessibilityHint={
-          fuseLeft !== null
-            ? `Fuse. Clear it within ${plural(fuseLeft, 'move')}`
-            : locksLeft > 0
-              ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft)} to open it`
-              : tile.chain
-                ? 'Launches by itself once its path is clear'
-                : undefined
-        }
-        onPress={onPress}
-        style={({ pressed }) => [
-          styles.tile,
-          { backgroundColor: dirColor[tile.dir], opacity: blocked ? 0.55 : 1 },
-          hinted && styles.hinted,
-          blocked && styles.blocked,
-          pressed && { transform: [{ scale: 0.94 }] },
-        ]}>
-        {tile.chain && <View pointerEvents="none" style={styles.chainRing} />}
-        <View style={{ transform: [{ rotate: dirRotation[tile.dir] }] }}>
-          {tile.chain ? (
-            <ChainArrowIcon size={Math.round(size * 0.52)} color={colors.ink} />
-          ) : (
-            <ArrowIcon size={Math.round(size * (fuseLeft !== null ? 0.4 : 0.5))} color={colors.ink} />
-          )}
-        </View>
-        {weight > 1 && (
-          <View pointerEvents="none" style={[styles.mergeBadge, { height: Math.round(size * 0.36) }]}>
-            <Txt style={[styles.mergeCount, { fontSize: Math.round(size * 0.24) }]}>×{weight}</Txt>
+    // The slide-off animation and the merge/shake motion sit on separate views, so neither
+    // overrides the other's transform.
+    <Animated.View
+      exiting={slide ? undefined : exitFor(tile.dir)}
+      style={StyleSheet.absoluteFill}
+    >
+      <Animated.View style={[StyleSheet.absoluteFill, motion]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${tile.chain ? "Chain arrow" : weight > 1 ? `Block of ${weight} arrows` : "Arrow"} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
+          accessibilityHint={
+            fuseLeft !== null
+              ? `Fuse. Clear it within ${plural(fuseLeft, "move")}`
+              : locksLeft > 0
+                ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft)} to open it`
+                : tile.chain
+                  ? "Launches by itself once its path is clear"
+                  : undefined
+          }
+          onPress={onPress}
+          style={({ pressed }) => [
+            styles.tile,
+            {
+              backgroundColor: dirColor[tile.dir],
+              opacity: blocked ? 0.55 : 1,
+            },
+            hinted && styles.hinted,
+            blocked && styles.blocked,
+            pressed && { transform: [{ scale: 0.94 }] },
+          ]}
+        >
+          {tile.chain && <View pointerEvents="none" style={styles.chainRing} />}
+          <View style={{ transform: [{ rotate: dirRotation[tile.dir] }] }}>
+            {tile.chain ? (
+              <ChainArrowIcon
+                size={Math.round(size * 0.52)}
+                color={colors.ink}
+              />
+            ) : (
+              <ArrowIcon
+                size={Math.round(size * (fuseLeft !== null ? 0.4 : 0.5))}
+                color={colors.ink}
+              />
+            )}
           </View>
-        )}
-        {fuseLeft !== null && (
-          <>
-            <View pointerEvents="none" style={styles.fuseRing} />
+          {weight > 1 && (
             <View
               pointerEvents="none"
-              style={[
-                styles.fuseBadge,
-                {
-                  minWidth: Math.round(size * 0.42),
-                  height: Math.round(size * 0.42),
-                  borderRadius: Math.round(size * 0.21),
-                  backgroundColor: fuseLeft <= 2 ? colors.coral : colors.ink,
-                },
-              ]}>
-              <Txt style={[styles.fuseCount, { fontSize: Math.round(size * 0.3) }]}>{Math.max(0, fuseLeft)}</Txt>
-            </View>
-          </>
-        )}
-        {locksLeft > 0 && tile.lock && (
-          <Animated.View exiting={ZoomOut.duration(220)} pointerEvents="none" style={styles.lockOverlay}>
-            <LockIcon size={Math.round(size * 0.26)} color={colors.text} strokeWidth={2.6} />
-            <View style={styles.lockNeed}>
-              <View
+              style={[styles.mergeBadge, { height: Math.round(size * 0.36) }]}
+            >
+              <Txt
                 style={[
-                  styles.lockChip,
-                  {
-                    width: Math.round(size * 0.32),
-                    height: Math.round(size * 0.32),
-                    backgroundColor: dirColor[tile.lock.dir],
-                  },
-                ]}>
-                <View style={{ transform: [{ rotate: dirRotation[tile.lock.dir] }] }}>
-                  <ArrowIcon size={Math.round(size * 0.24)} color={colors.ink} strokeWidth={3.5} />
-                </View>
-              </View>
-              <Txt style={[styles.lockCount, { fontSize: Math.round(size * 0.32) }]}>{locksLeft}</Txt>
+                  styles.mergeCount,
+                  { fontSize: Math.round(size * 0.24) },
+                ]}
+              >
+                ×{weight}
+              </Txt>
             </View>
-          </Animated.View>
-        )}
-      </Pressable>
+          )}
+          {fuseLeft !== null && (
+            <>
+              <View pointerEvents="none" style={styles.fuseRing} />
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.fuseBadge,
+                  {
+                    minWidth: Math.round(size * 0.42),
+                    height: Math.round(size * 0.42),
+                    borderRadius: Math.round(size * 0.21),
+                    backgroundColor: fuseLeft <= 2 ? colors.coral : colors.ink,
+                  },
+                ]}
+              >
+                <Txt
+                  style={[
+                    styles.fuseCount,
+                    { fontSize: Math.round(size * 0.3) },
+                  ]}
+                >
+                  {Math.max(0, fuseLeft)}
+                </Txt>
+              </View>
+            </>
+          )}
+          {locksLeft > 0 && tile.lock && (
+            <Animated.View
+              exiting={ZoomOut.duration(220)}
+              pointerEvents="none"
+              style={styles.lockOverlay}
+            >
+              <LockIcon
+                size={Math.round(size * 0.26)}
+                color={colors.text}
+                strokeWidth={2.6}
+              />
+              <View style={styles.lockNeed}>
+                <View
+                  style={[
+                    styles.lockChip,
+                    {
+                      width: Math.round(size * 0.32),
+                      height: Math.round(size * 0.32),
+                      backgroundColor: dirColor[tile.lock.dir],
+                    },
+                  ]}
+                >
+                  <View
+                    style={{
+                      transform: [{ rotate: dirRotation[tile.lock.dir] }],
+                    }}
+                  >
+                    <ArrowIcon
+                      size={Math.round(size * 0.24)}
+                      color={colors.ink}
+                      strokeWidth={3.5}
+                    />
+                  </View>
+                </View>
+                <Txt
+                  style={[
+                    styles.lockCount,
+                    { fontSize: Math.round(size * 0.32) },
+                  ]}
+                >
+                  {locksLeft}
+                </Txt>
+              </View>
+            </Animated.View>
+          )}
+        </Pressable>
+      </Animated.View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   board: {
-    alignSelf: 'center',
+    alignSelf: "center",
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: PADDING,
     gap: GAP,
   },
-  row: { flexDirection: 'row', gap: GAP },
+  row: { flexDirection: "row", gap: GAP },
   above: { zIndex: 2, elevation: 2 },
   mergeBadge: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 3,
     left: 3,
     paddingHorizontal: 5,
     borderRadius: 999,
     backgroundColor: colors.text,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   mergeCount: { fontFamily: fonts.display, color: colors.ink },
   cell: {
     borderRadius: radius.sm,
     backgroundColor: colors.cell,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.cellDot },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.cellDot,
+  },
   tile: {
     flex: 1,
     borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     borderBottomWidth: 4,
-    borderBottomColor: 'rgba(0,0,0,0.18)',
+    borderBottomColor: "rgba(0,0,0,0.18)",
   },
   hinted: {
     borderWidth: 3,
@@ -296,22 +395,22 @@ const styles = StyleSheet.create({
   },
   blocked: { borderWidth: 3, borderColor: colors.text },
   lockOverlay: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
     borderRadius: radius.sm,
-    backgroundColor: 'rgba(20, 26, 51, 0.72)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(20, 26, 51, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 1,
   },
-  lockNeed: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  lockChip: { borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
+  lockNeed: { flexDirection: "row", alignItems: "center", gap: 3 },
+  lockChip: { borderRadius: 4, alignItems: "center", justifyContent: "center" },
   lockCount: { fontFamily: fonts.display, color: colors.text },
   fuseRing: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
     right: 0,
@@ -321,23 +420,23 @@ const styles = StyleSheet.create({
     borderColor: colors.ink,
   },
   fuseBadge: {
-    position: 'absolute',
+    position: "absolute",
     top: 2,
     right: 2,
     paddingHorizontal: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   fuseCount: { fontFamily: fonts.display, color: colors.text },
   chainRing: {
-    position: 'absolute',
+    position: "absolute",
     top: 4,
     left: 4,
     right: 4,
     bottom: 4,
     borderRadius: 8,
     borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(20, 26, 51, 0.55)',
+    borderStyle: "dashed",
+    borderColor: "rgba(20, 26, 51, 0.55)",
   },
 });

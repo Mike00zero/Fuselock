@@ -58,6 +58,15 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 
 After losing, the player can try again or continue once (`CONTINUE_BONUS` in `use-game.ts`): +1 mistake, +3 fuse moves or +5 moves. Continuing costs a rewarded ad, or is free with Pro. When out of moves or stuck, continuing adds 5 moves, or enough to make the board winnable again if that's more.
 
+## Sound
+
+Sound effects are synthesized by `scripts/make-sounds.mjs` (no samples, no licenses) into `assets/sounds/*.wav`. To change a sound, edit its recipe in that script and run `node scripts/make-sounds.mjs`.
+
+- `src/sound.ts` preloads every sound at startup and plays them with `expo-audio`. It keeps two players per sound so fast taps overlap. Sounds mix with the player's own music and respect the silent switch.
+- Events: tile slides off (`slide`), merged block clears (`blockClear`), merge (`merge2`–`merge5`, higher for bigger blocks), chain waves (`chain1`–`chain6`, climbing), blocked tap (`blocked`), lock opens (`unlock`), fuse at 2 or fewer moves (`tick`), Undo (`click`), win and lose.
+- The speaker button on the game screen turns sound off or on (saved as `soundOn`).
+- The `expo-audio` config plugin is set with no microphone and no background audio, so the app asks for no extra permissions.
+
 ## Going live with ads and Pro
 
 Both need a development build (`npx expo run:ios` or `eas build --profile development`), not Expo Go.

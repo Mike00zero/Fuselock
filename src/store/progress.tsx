@@ -31,6 +31,8 @@ export type Progress = {
   lastDailyDate: string | null;
   daily: DailyResult | null;
   isPro: boolean;
+  /** Sound effects on or off. */
+  soundOn: boolean;
   /** Pro's free hints left today, and the day they were counted for. */
   freeHints: number;
   freeHintsDate: string | null;
@@ -44,6 +46,7 @@ const initial: Progress = {
   lastDailyDate: null,
   daily: null,
   isPro: false,
+  soundOn: true,
   freeHints: PRO_DAILY_HINTS,
   freeHintsDate: null,
 };
@@ -54,6 +57,7 @@ type ProgressApi = {
   completeLevel: (level: number, stars: number, score: number) => void;
   completeDaily: (result: DailyResult) => void;
   setPro: (isPro: boolean) => void;
+  setSoundOn: (on: boolean) => void;
   /** Uses one of Pro's free hints. Returns false when none are left. */
   spendFreeHint: () => boolean;
   freeHintsLeft: number;
@@ -107,6 +111,7 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
           return { ...p, daily: result, lastDailyDate: result.date, streak: continues ? p.streak + 1 : 1 };
         }),
       setPro: (isPro) => update((p) => ({ ...p, isPro })),
+      setSoundOn: (soundOn) => update((p) => ({ ...p, soundOn })),
       spendFreeHint: () => {
         if (!progress.isPro || freeHintsLeft <= 0) return false;
         update((p) => ({ ...p, freeHints: freeHintsLeft - 1, freeHintsDate: today }));

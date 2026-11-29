@@ -6,6 +6,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { preloadSounds, setSoundEnabled } from '@/sound';
 import { ProgressProvider, useProgress } from '@/store/progress';
 import { colors } from '@/theme';
 
@@ -27,12 +28,16 @@ function AppStack() {
     Inter_500Medium,
     Inter_600SemiBold,
   });
-  const { ready } = useProgress();
+  const { ready, progress } = useProgress();
   const loaded = fontsLoaded && ready;
 
   useEffect(() => {
     if (loaded) SplashScreen.hideAsync();
   }, [loaded]);
+
+  // Sounds load on the device only (never during web server rendering).
+  useEffect(() => preloadSounds(), []);
+  useEffect(() => setSoundEnabled(progress.soundOn), [progress.soundOn]);
 
   if (!loaded) return null;
 
