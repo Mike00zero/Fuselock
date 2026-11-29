@@ -21,7 +21,12 @@ import {
   isSolvable,
   levelSeed,
   lockRemaining,
+  membersOf,
+  mergeInto,
+  mergeTarget,
+  pointsFor,
   starsFor,
+  weightOf,
   type Tile,
 } from './engine.ts';
 
@@ -338,4 +343,79 @@ test('a lock opens once enough other tiles of its own color have been cleared', 
   );
   assert.equal(lockRemaining(lock, clearedByColor(tiles, [lock, tiles[3]])), 0);
   assert.equal(isLocked(lock, clearedByColor(tiles, [lock, tiles[3]])), false);
+});
+
+test('a blocked tap merges into the tile ahead only if it matches and is free to join', () => {
+  const none = { U: 0, D: 0, L: 0, R: 0 };
+  const back: Tile = { id: 1, row: 0, col: 3, dir: 'L' };
+  const front: Tile = { id: 2, row: 0, col: 1, dir: 'L' };
+  const wall: Tile = { id: 3, row: 0, col: 0, dir: 'U' };
+  assert.equal(mergeTarget(4, [back, front, wall], back, none)?.id, 2, 'skips empty cells to the matching tile');
+  assert.equal(mergeTarget(4, [front, wall], front, none), null, 'different direction ahead: plain block');
+  assert.equal(mergeTarget(4, [back], back, none), null, 'clear path: nothing to merge');
+  assert.equal(mergeTarget(4, [back, { ...front, chain: true }], back, none), null, 'never into a chain tile');
+  const locked = { ...front, lock: { dir: 'L' as const, count: 2 } };
+  assert.equal(mergeTarget(4, [back, locked], back, none), null, 'never into a locked tile');
+  assert.equal(mergeTarget(4, [back, locked], back, { ...none, L: 2 })?.id, 2, 'an opened lock can be joined');
+});
+
+test('merged blocks: weight, members, earliest fuse, points, and lock counting', () => {
+  const a: Tile = { id: 1, row: 0, col: 0, dir: 'R', fuse: 9 };
+  const b: Tile = { id: 2, row: 0, col: 1, dir: 'R', fuse: 5 };
+  const c: Tile = { id: 3, row: 0, col: 2, dir: 'R' };
+  const ab = mergeInto(b, a);
+  const abc = mergeInto(c, ab);
+  assert.equal(weightOf(abc), 3);
+  assert.deepEqual(membersOf(abc).map((t) => t.id).sort(), [1, 2, 3]);
+  assert.equal(abc.fuse, 5, 'keeps the earliest deadline');
+  assert.equal(pointsFor(c), 10);
+  assert.equal(pointsFor(ab), 40);
+  assert.equal(pointsFor(abc), 90);
+  // Tiles inside a block on the board don't count as cleared for locks yet.
+  assert.equal(clearedByColor([a, b, c], [abc]).R, 0);
+  assert.equal(clearedByColor([a, b, c], []).R, 3);
+});
+
+/** Random play that also merges whenever it can; fails if the player ever has no legal tap. */
+function randomPlayWithMerges(label: string, seed: number, level: ReturnType<typeof generateLevel>) {
+  const rand = createRng(seed);
+  let left = [...level.tiles];
+  let merges = 0;
+  while (left.length) {
+    const cleared = clearedByColor(level.tiles, left);
+    const open = left.filter((t) => !t.chain && !isLocked(t, cleared));
+    const exits = open.filter((t) => canExit(level.size, left, t));
+    const joins = open.flatMap((t) => {
+      const into = mergeTarget(level.size, left, t, cleared);
+      return into ? [{ t, into }] : [];
+    });
+    assert.ok(exits.length, `${label} (play ${seed}): stuck with ${left.length} tiles and ${merges} merges`);
+    if (joins.length && rand() < 0.6) {
+      const { t, into } = joins[Math.floor(rand() * joins.length)];
+      const block = mergeInto(into, t);
+      left = left.filter((x) => x.id !== t.id).map((x) => (x.id === block.id ? block : x));
+      merges++;
+    } else {
+      const pick = exits[Math.floor(rand() * exits.length)];
+      left = left.filter((t) => t.id !== pick.id);
+    }
+    for (const wave of resolveChains(level.size, left)) {
+      const gone = new Set(wave.map((t) => t.id));
+      left = left.filter((t) => !gone.has(t.id));
+    }
+  }
+  return merges;
+}
+
+test('merging never gets a level stuck, even with locks and chains', () => {
+  let merges = 0;
+  for (let n = 1; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    for (let seed = 1; seed <= 6; seed++) merges += randomPlayWithMerges(`level ${n}`, seed, level);
+  }
+  for (let d = 0; d < 120; d++) {
+    const level = generateLevel(dailySeed(new Date(2026, 0, 1 + d)), DAILY_DIFFICULTY);
+    for (let seed = 1; seed <= 6; seed++) merges += randomPlayWithMerges(`daily ${d}`, seed, level);
+  }
+  assert.ok(merges > 1000, `merges should come up often in play (got ${merges})`);
 });

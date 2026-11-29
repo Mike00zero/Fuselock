@@ -16,7 +16,9 @@ import {
   MAX_MISTAKES,
   clearedByColor,
   lockRemaining,
+  MERGE_START_LEVEL,
   starsFor,
+  weightOf,
   type Level,
 } from '@/game/engine';
 import { CONTINUE_BONUS, useGame, type FailReason } from '@/game/use-game';
@@ -36,8 +38,22 @@ export function GameScreen(props: Props) {
   const [tip, setTip] = useState(introTip);
   const [loadingHint, setLoadingHint] = useState(false);
   const recorded = useRef(false);
+  const bestSoFar = () => (props.mode === 'level' ? (progress.bestScores[props.levelNumber] ?? 0) : 0);
+  /** Best score before this attempt, to call out a new best. */
+  const [prevBest, setPrevBest] = useState(bestSoFar);
 
-  const showCombo = game.combo >= 2 && tip === '';
+  const last = game.lastMove;
+  const celebration =
+    tip !== '' || !last
+      ? null
+      : last.kind === 'merge'
+        ? `Merged ×${last.size}! Clear the block for ${last.size}× points.`
+        : last.size > 1
+          ? `×${last.size} block cleared! +${last.points}`
+          : last.combo >= 2
+            ? `Chain combo ×${last.combo}! +${last.points}`
+            : null;
+  const showCombo = celebration !== null;
   const fuseLeft = Math.min(
     ...game.remaining.filter((t) => t.fuse !== undefined).map((t) => fuseMovesLeft(t, game.movesMade, game.fuseBonus)),
   );
@@ -46,7 +62,7 @@ export function GameScreen(props: Props) {
     game.blockedId !== null
       ? 'Blocked! Something is in its way.'
       : showCombo
-        ? `Chain combo ×${game.combo}!`
+        ? celebration
         : tip === '' && fuseWarning
           ? fuseLeft === 1
             ? 'Fuse burning! Clear it with your next move.'
@@ -55,6 +71,7 @@ export function GameScreen(props: Props) {
 
   function restart() {
     recorded.current = false;
+    setPrevBest(bestSoFar());
     setTip(introTip);
     game.restart();
   }
@@ -64,13 +81,14 @@ export function GameScreen(props: Props) {
     if (!game.won || recorded.current) return;
     recorded.current = true;
     if (props.mode === 'level') {
-      completeLevel(props.levelNumber, starsFor(game.mistakes));
+      completeLevel(props.levelNumber, starsFor(game.mistakes), game.score);
       maybeShowInterstitial(props.levelNumber, progress.isPro);
     } else {
       completeDaily({
         date: dateKey(new Date()),
         moves: game.moves,
         mistakes: game.mistakes,
+        score: game.score,
         seconds: game.seconds,
         clearOrder: game.clearOrder(),
         size: level.size,
@@ -123,7 +141,8 @@ export function GameScreen(props: Props) {
       </View>
 
       <View style={styles.stats}>
-        <Stat label="Tiles left" value={String(game.remaining.length)} />
+        <Stat label="Score" value={game.score.toLocaleString()} />
+        <Stat label="Tiles" value={String(game.remaining.reduce((n, t) => n + weightOf(t), 0))} />
         <Stat label="Moves" value={`${game.moves}/${game.moveLimit}`} warn={game.moveLimit - game.moves <= 3} />
         <Stat
           label="Mistakes"
@@ -139,6 +158,7 @@ export function GameScreen(props: Props) {
         hintId={game.hintId}
         movesMade={game.movesMade}
         fuseBonus={game.fuseBonus}
+        merging={game.merging}
         onTap={(t) => {
           const wait = lockRemaining(t, clearedByColor(level.tiles, game.remaining));
           if (wait > 0 && t.lock) {
@@ -193,6 +213,18 @@ export function GameScreen(props: Props) {
               ))}
             </View>
             <Txt variant="display">Board clear!</Txt>
+            <View style={{ alignItems: 'center' }}>
+              <Txt style={{ fontFamily: fonts.display, fontSize: 34, color: colors.sun }}>
+                {game.score.toLocaleString()}
+              </Txt>
+              <Txt variant="caption" style={{ fontSize: 13 }}>
+                {game.score > prevBest && prevBest > 0
+                  ? 'New best score!'
+                  : prevBest > 0
+                    ? `Best: ${prevBest.toLocaleString()}`
+                    : 'points'}
+              </Txt>
+            </View>
             <Txt variant="caption" style={{ fontSize: 15 }}>
               {plural(game.moves, 'move')} · {plural(game.mistakes, 'mistake')}
             </Txt>
@@ -260,6 +292,8 @@ const FAIL_COPY: Record<FailReason, { title: string; body: string; continue: str
 
 function introFor(levelNumber: number | null) {
   if (levelNumber === 1) return `Tap an arrow to slide it off. ${MAX_MISTAKES} mistakes and you’re out.`;
+  if (levelNumber === MERGE_START_LEVEL)
+    return 'New: tap an arrow stuck behind the same color to merge them. Bigger blocks score more.';
   if (levelNumber === CHAIN_START_LEVEL)
     return 'New: chain tiles (double arrows) launch by themselves once their path is clear.';
   if (levelNumber === LOCK_START_LEVEL)
@@ -274,7 +308,10 @@ function Stat({ label, value, warn }: { label: string; value: string; warn?: boo
       <Txt variant="caption" style={{ fontSize: 12 }}>
         {label}
       </Txt>
-      <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 22, color: warn ? colors.coral : colors.text }}>
+      <Txt
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: warn ? colors.coral : colors.text }}>
         {value}
       </Txt>
     </View>
@@ -304,13 +341,13 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.ground, paddingHorizontal: 20, gap: 18 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8 },
   headerTitle: { alignItems: 'center', gap: 2 },
-  stats: { flexDirection: 'row', gap: 10 },
+  stats: { flexDirection: 'row', gap: 8 },
   stat: {
     flex: 1,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     gap: 2,
   },
   tip: { textAlign: 'center', fontSize: 14, minHeight: 20 },

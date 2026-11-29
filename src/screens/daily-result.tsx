@@ -31,7 +31,7 @@ function shareText(r: DailyResult, streak: number) {
   }
   return [
     `Fuselock Daily · ${r.date}`,
-    `${formatTime(r.seconds)} · ${r.moves} moves · ${plural(r.mistakes, 'mistake')} · ${streak} day streak`,
+    `${r.score !== undefined ? `${r.score.toLocaleString()} pts · ` : ''}${formatTime(r.seconds)} · ${r.moves} moves · ${plural(r.mistakes, 'mistake')} · ${streak} day streak`,
     ...rows,
   ].join('\n');
 }
@@ -97,6 +97,7 @@ export function DailyResultScreen() {
             ))}
           </View>
           <View style={{ flexDirection: 'row' }}>
+            {result.score !== undefined && <CardStat value={result.score.toLocaleString()} label="Score" />}
             <CardStat value={formatTime(result.seconds)} label="Time" />
             <CardStat value={String(result.moves)} label="Moves" />
             <CardStat value={String(result.mistakes)} label="Mistakes" />

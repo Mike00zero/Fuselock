@@ -40,6 +40,15 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 - **Chain tiles** (double arrows, from level 16 and in the Daily Fuse) launch by themselves the moment their path clears, which can set off more chain tiles. `resolveChains` works out the waves; a whole chain reaction counts as one move, and Undo puts it all back. Chain tiles always start blocked, and removing tiles never traps another tile, so levels stay solvable. Tune how many appear with `chain` in `difficultyFor`.
 - **Locked tiles** (padlock plus count, from level 31 and in the Daily Fuse) open once that many other tiles of their own color have been cleared, by tapping or by chains: a blue lock needs blue tiles, a yellow lock yellow ones. Locks go on different colors where possible and each opens on its own. Undo puts tiles back, so a lock can close again. Safety rule in `addLocks`: a lock never asks for more tiles than there are tappable tiles of its color at the start, so the level can never get stuck behind locks. Tune with `locks` and `maxLock` in `difficultyFor`.
 
+## Merging and score
+
+- **Merging:** tap a blocked tile, and if the first tile in its path has the same color and direction (empty cells between them are fine), it slides up and merges into that tile instead of counting as a mistake. The block shows ×N and leaves as one once its path is clear. You can't merge into chain tiles or tiles that are still locked. A block keeps its members' earliest fuse deadline. Rules are in `mergeTarget` and `mergeInto`.
+- **Moves:** every tap is one move, merges included, so a block of N tiles costs N moves in total, the same as clearing those tiles one by one. The move limit is unchanged.
+- **Locks:** tiles inside a block count toward a lock only when the block leaves the board.
+- **Safety:** merging can never get a level stuck. The tapped tile was waiting on the tile ahead anyway, so merging is the same as removing it right after that tile, except its cell frees up sooner. A random-play test with merges mixed in checks 300 levels plus 120 Daily Fuses.
+- **Score:** a tile is worth 10 points, and a block of N tiles is worth N × N × 10 (×2 = 40, ×3 = 90). Chain tiles score too. Undo takes the points back. The best score for each level is saved (`bestScores`), and the Daily Fuse result and share text include the score. Stars still come from mistakes.
+- The level 4 intro tip explains merging (`MERGE_START_LEVEL`). Merges can happen on any level.
+
 ## Ways to lose
 
 - **Mistakes:** the level is lost on the 4th blocked tap (`MAX_MISTAKES` in `engine.ts`).

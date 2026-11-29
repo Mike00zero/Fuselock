@@ -9,6 +9,10 @@ import {
   findHint,
   isLocked,
   MAX_MISTAKES,
+  membersOf,
+  mergeInto,
+  mergeTarget,
+  pointsFor,
   resolveChains,
   type Level,
   type Tile,
@@ -16,6 +20,21 @@ import {
 
 /** Gap between chain waves, so a combo reads as a chain reaction. */
 const WAVE_MS = 150;
+
+/** How long a tile takes to slide into the tile it merges with. */
+export const MERGE_MS = 170;
+
+/** One move, so Undo can put it back exactly. */
+type Move = {
+  /** Tiles that left the board (or, for a merge, the tile that slid in), plus chain tiles. */
+  removed: Tile[];
+  /** For a merge: the tile it merged into, before and after. */
+  merge?: { before: Tile; after: Tile };
+  points: number;
+};
+
+/** What the last move did, for the message under the board. */
+export type LastMove = { kind: 'merge'; size: number } | { kind: 'clear'; size: number; points: number; combo: number };
 
 /** What one continue (after watching an ad, or free with Pro) gives back. */
 export const CONTINUE_BONUS = { mistakes: 1, fuseMoves: 3, moves: 5 } as const;
@@ -37,6 +56,7 @@ type Live = {
   /** Moves shown to the player and checked against the move limit: taps plus undos. */
   moves: number;
   mistakes: number;
+  score: number;
   cascading: boolean;
   over: boolean;
 };
@@ -44,8 +64,7 @@ type Live = {
 /** All state for one play-through of a level. */
 export function useGame(level: Level) {
   const [remaining, setRemaining] = useState<Tile[]>(level.tiles);
-  /** One entry per move: the tapped tile followed by any chain tiles it set off. */
-  const [history, setHistory] = useState<Tile[][]>([]);
+  const [history, setHistory] = useState<Move[]>([]);
   const [moves, setMoves] = useState(0);
   const [mistakes, setMistakes] = useState(0);
   const [blockedId, setBlockedId] = useState<number | null>(null);
@@ -58,8 +77,10 @@ export function useGame(level: Level) {
   const [extraMoves, setExtraMoves] = useState(0);
   const [fuseBonus, setFuseBonus] = useState(0);
   const [cascading, setCascading] = useState(false);
-  /** Tiles launched by the last move (1 = no chain). */
-  const [combo, setCombo] = useState(0);
+  const [score, setScore] = useState(0);
+  const [lastMove, setLastMove] = useState<LastMove | null>(null);
+  /** The tile sliding into another right now, and the tile it's joining. */
+  const [merging, setMerging] = useState<{ id: number; intoId: number } | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   /**
    * The game as of the latest change, including ones not rendered yet. Two quick taps can
@@ -71,6 +92,7 @@ export function useGame(level: Level) {
     movesMade: 0,
     moves: 0,
     mistakes: 0,
+    score: 0,
     cascading: false,
     over: false,
   });
@@ -92,6 +114,7 @@ export function useGame(level: Level) {
       movesMade: 0,
       moves: 0,
       mistakes: 0,
+      score: 0,
       cascading: false,
       over: false,
     };
@@ -110,7 +133,9 @@ export function useGame(level: Level) {
     setExtraMoves(0);
     setFuseBonus(0);
     setCascading(false);
-    setCombo(0);
+    setScore(0);
+    setLastMove(null);
+    setMerging(null);
   }, [clearTimers, level]);
 
   // Screens give each level its own `key`, so a new level always mounts a fresh game.
@@ -141,9 +166,14 @@ export function useGame(level: Level) {
   const tap = useCallback(
     (tile: Tile) => {
       const now = live.current;
-      if (now.over || now.cascading || tile.chain || isLocked(tile, clearedByColor(level.tiles, now.remaining))) return;
-      if (!now.remaining.some((t) => t.id === tile.id)) return; // already gone
-      if (!canExit(level.size, now.remaining, tile)) {
+      const cleared = clearedByColor(level.tiles, now.remaining);
+      if (now.over || now.cascading || tile.chain || isLocked(tile, cleared)) return;
+      const current = now.remaining.find((t) => t.id === tile.id);
+      if (!current) return; // already gone
+
+      const clears = canExit(level.size, now.remaining, current);
+      const into = clears ? null : mergeTarget(level.size, now.remaining, current, cleared);
+      if (!clears && !into) {
         const count = now.mistakes + 1;
         live.current = { ...now, mistakes: count };
         setMistakes(count);
@@ -154,46 +184,65 @@ export function useGame(level: Level) {
         return;
       }
 
-      const next = now.remaining.filter((t) => t.id !== tile.id);
+      // A clear takes the tile off the board. A merge slides it into the tile ahead, which
+      // becomes one bigger block. Either one can free a chain tile.
+      const block = into ? mergeInto(into, current) : null;
+      const next = now.remaining
+        .filter((t) => t.id !== current.id)
+        .map((t) => (block && t.id === block.id ? block : t));
       const waves = resolveChains(level.size, next);
       const launched = waves.flat();
       const gone = new Set(launched.map((t) => t.id));
+      const points = (block ? 0 : pointsFor(current)) + launched.reduce((sum, t) => sum + pointsFor(t), 0);
+      const delay = block ? MERGE_MS : 0;
       const after: Live = {
         ...now,
         remaining: next.filter((t) => !gone.has(t.id)),
         movesMade: now.movesMade + 1,
         moves: now.moves + 1,
-        cascading: waves.length > 0,
+        score: now.score + points,
+        cascading: delay > 0 || waves.length > 0,
       };
       live.current = after;
 
-      setRemaining(next);
-      setHistory((h) => [...h, [tile, ...launched]]);
+      // While merging, the sliding tile stays drawn until it reaches the block.
+      setRemaining(block ? [...next, current] : next);
+      setHistory((h) => [...h, { removed: [current, ...launched], merge: block ? { before: into!, after: block } : undefined, points }]);
       setMoves(after.moves);
+      setScore(after.score);
       setHintId(null);
-      setCombo(1 + launched.length);
-      if (after.remaining.length) haptic('tap');
+      setLastMove(
+        block
+          ? { kind: 'merge', size: block.merged!.length + 1 }
+          : { kind: 'clear', size: current.merged ? current.merged.length + 1 : 1, points, combo: 1 + launched.length },
+      );
+      if (after.remaining.length) haptic(block ? 'chain' : 'tap');
 
-      if (!waves.length) {
+      if (!after.cascading) {
         settle(after);
         return;
       }
 
-      // Play each wave a beat apart; taps wait until the reaction finishes.
       setCascading(true);
+      if (block) {
+        setMerging({ id: current.id, intoId: block.id });
+        later(MERGE_MS, () => {
+          setRemaining((r) => r.filter((t) => t.id !== current.id));
+          setMerging(null);
+        });
+      }
+      // Play each chain wave a beat apart; taps wait until the reaction finishes.
       waves.forEach((wave, i) => {
-        later(WAVE_MS * (i + 1), () => {
+        later(delay + WAVE_MS * (i + 1), () => {
           const waveIds = new Set(wave.map((t) => t.id));
           setRemaining((r) => r.filter((t) => !waveIds.has(t.id)));
-          if (i < waves.length - 1) {
-            haptic('chain');
-            return;
-          }
-          if (after.remaining.length) haptic('chain');
-          live.current = { ...live.current, cascading: false };
-          setCascading(false);
-          settle(live.current);
+          if (i < waves.length - 1 || after.remaining.length) haptic('chain');
         });
+      });
+      later(delay + WAVE_MS * waves.length, () => {
+        live.current = { ...live.current, cascading: false };
+        setCascading(false);
+        settle(live.current);
       });
     },
     [later, level.size, level.tiles, lose, settle],
@@ -207,17 +256,23 @@ export function useGame(level: Level) {
     if (!canUndo) return;
     const last = history[history.length - 1];
     const now = live.current;
+    const restore = (tiles: Tile[]) => [
+      ...tiles.map((t) => (last.merge && t.id === last.merge.after.id ? last.merge.before : t)),
+      ...last.removed,
+    ];
     live.current = {
       ...now,
-      remaining: [...now.remaining, ...last],
+      remaining: restore(now.remaining),
       movesMade: now.movesMade - 1,
       moves: now.moves + 1,
+      score: now.score - last.points,
     };
     setHistory((h) => h.slice(0, -1));
-    setRemaining((r) => [...r, ...last]);
+    setRemaining(restore);
     setMoves(now.moves + 1);
+    setScore(live.current.score);
     setHintId(null);
-    setCombo(0);
+    setLastMove(null);
   }, [canUndo, history]);
 
   /** One second chance per attempt: more mistakes, more fuse time, or more moves. */
@@ -247,9 +302,13 @@ export function useGame(level: Level) {
   /** Order each cell was cleared in, row-major; -1 for cells that never had a tile. */
   const clearOrder = useCallback(() => {
     const order = Array(level.size * level.size).fill(-1);
-    history.flat().forEach((t, i) => {
-      order[t.row * level.size + t.col] = i;
-    });
+    // Only tiles that left the board; a merged tile is placed when its block leaves.
+    history
+      .flatMap((m) => (m.merge ? m.removed.slice(1) : m.removed))
+      .flatMap(membersOf)
+      .forEach((t, i) => {
+        order[t.row * level.size + t.col] = i;
+      });
     return order;
   }, [history, level.size]);
 
@@ -262,7 +321,9 @@ export function useGame(level: Level) {
     fuseBonus,
     blockedId,
     hintId,
-    combo,
+    score,
+    lastMove,
+    merging,
     /** Moves that count toward burning fuses (Undo takes them back). */
     movesMade: history.length,
     won: finishedAt !== null,

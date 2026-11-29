@@ -12,6 +12,8 @@ export type DailyResult = {
   date: string;
   moves: number;
   mistakes: number;
+  /** Missing on results saved before scores existed. */
+  score?: number;
   seconds: number;
   /** Order each cell was cleared in (row-major, -1 for empty), for the share grid. */
   clearOrder: number[];
@@ -23,6 +25,8 @@ export type Progress = {
   unlocked: number;
   /** Best stars per level number. */
   stars: Record<number, number>;
+  /** Best score per level number. */
+  bestScores: Record<number, number>;
   streak: number;
   lastDailyDate: string | null;
   daily: DailyResult | null;
@@ -35,6 +39,7 @@ export type Progress = {
 const initial: Progress = {
   unlocked: 1,
   stars: {},
+  bestScores: {},
   streak: 0,
   lastDailyDate: null,
   daily: null,
@@ -46,7 +51,7 @@ const initial: Progress = {
 type ProgressApi = {
   progress: Progress;
   ready: boolean;
-  completeLevel: (level: number, stars: number) => void;
+  completeLevel: (level: number, stars: number, score: number) => void;
   completeDaily: (result: DailyResult) => void;
   setPro: (isPro: boolean) => void;
   /** Uses one of Pro's free hints. Returns false when none are left. */
@@ -86,11 +91,12 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       progress,
       ready,
       freeHintsLeft,
-      completeLevel: (level, stars) =>
+      completeLevel: (level, stars, score) =>
         update((p) => ({
           ...p,
           unlocked: Math.max(p.unlocked, level + 1),
           stars: { ...p.stars, [level]: Math.max(p.stars[level] ?? 0, stars) },
+          bestScores: { ...p.bestScores, [level]: Math.max(p.bestScores[level] ?? 0, score) },
         })),
       completeDaily: (result) =>
         update((p) => {

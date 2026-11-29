@@ -18,7 +18,31 @@ export type Tile = {
   lock?: { dir: Dir; count: number };
   /** Fuse tiles must be cleared by the end of this move, or the level is lost. */
   fuse?: number;
+  /**
+   * Tiles merged into this one during play. Set only on the in-play copy, never on level
+   * data. The block leaves as one, worth more points the bigger it is.
+   */
+  merged?: Tile[];
 };
+
+/** Points for one tile leaving on its own. */
+export const POINTS_PER_TILE = 10;
+
+/** How many tiles a (possibly merged) tile stands for. */
+export function weightOf(tile: Tile): number {
+  return 1 + (tile.merged?.length ?? 0);
+}
+
+/** The original tiles inside a (possibly merged) tile, the tile itself first. */
+export function membersOf(tile: Tile): Tile[] {
+  return [tile, ...(tile.merged ?? [])];
+}
+
+/** Points when this tile leaves the board: a merge of N tiles scores N × N × 10. */
+export function pointsFor(tile: Tile): number {
+  const n = weightOf(tile);
+  return n * n * POINTS_PER_TILE;
+}
 
 /** The level is lost on this many mistakes (blocked taps). */
 export const MAX_MISTAKES = 4;
@@ -39,7 +63,8 @@ export type Cleared = Record<Dir, number>;
 export function clearedByColor(all: Tile[], remaining: Tile[]): Cleared {
   const cleared: Cleared = { U: 0, D: 0, L: 0, R: 0 };
   for (const t of all) cleared[t.dir]++;
-  for (const t of remaining) cleared[t.dir]--;
+  // A merged block still holds its tiles, so they only count once the block leaves.
+  for (const t of remaining) cleared[t.dir] -= weightOf(t);
   return cleared;
 }
 
@@ -127,6 +152,40 @@ function pathClear(size: number, grid: (number | null)[][], row: number, col: nu
   return true;
 }
 
+/**
+ * The tile a blocked tap merges into: the first tile in this tile's path, if it has the same
+ * color and direction, isn't a chain tile and isn't locked. Null when there's no such tile
+ * (including when the path is clear).
+ *
+ * Merging can never get a level stuck. The tapped tile was waiting on the tile ahead anyway:
+ * once that one leaves, the cells it passed are clear. So merging is the same as removing
+ * the back tile right after the front one, except its cell frees up sooner. That only opens
+ * paths, never blocks them.
+ */
+export function mergeTarget(size: number, tiles: Tile[], tile: Tile, cleared: Cleared): Tile | null {
+  const at = new Map(tiles.map((t) => [t.row * size + t.col, t]));
+  const [dr, dc] = STEP[tile.dir];
+  let r = tile.row + dr;
+  let c = tile.col + dc;
+  while (r >= 0 && r < size && c >= 0 && c < size) {
+    const ahead = at.get(r * size + c);
+    if (ahead) return ahead.dir === tile.dir && !ahead.chain && !isLocked(ahead, cleared) ? ahead : null;
+    r += dr;
+    c += dc;
+  }
+  return null;
+}
+
+/** The block formed when `back` merges into `front`. It keeps the earliest fuse deadline. */
+export function mergeInto(front: Tile, back: Tile): Tile {
+  const strip = ({ merged: _merged, ...t }: Tile): Tile => t;
+  const merged = [...(front.merged ?? []), strip(back), ...(back.merged ?? [])];
+  const deadlines = [front.fuse, back.fuse].filter((f): f is number => f !== undefined);
+  const block: Tile = { ...front, merged };
+  if (deadlines.length) block.fuse = Math.min(...deadlines);
+  return block;
+}
+
 /** Any tile that can leave right now, for the Hint button. Prefers the solution order. */
 export function findHint(level: Level, remaining: Tile[]): Tile | null {
   const cleared = clearedByColor(level.tiles, remaining);
@@ -174,6 +233,9 @@ export type Difficulty = {
   /** Spare moves beyond the taps the level needs (Undo spends them). */
   moveAllowance: number;
 };
+
+/** First level whose intro explains merging (merges can happen on any level). */
+export const MERGE_START_LEVEL = 4;
 
 /** First level on the path with chain tiles. */
 export const CHAIN_START_LEVEL = 16;

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   SlideOutDown,
@@ -7,6 +7,7 @@ import Animated, {
   SlideOutUp,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSequence,
   withTiming,
   ZoomOut,
@@ -14,7 +15,16 @@ import Animated, {
 
 import { ArrowIcon, ChainArrowIcon, LockIcon } from '@/components/icons';
 import { Txt } from '@/components/ui';
-import { clearedByColor, fuseMovesLeft, lockRemaining, type Dir, type Level, type Tile } from '@/game/engine';
+import {
+  clearedByColor,
+  fuseMovesLeft,
+  lockRemaining,
+  weightOf,
+  type Dir,
+  type Level,
+  type Tile,
+} from '@/game/engine';
+import { MERGE_MS } from '@/game/use-game';
 import { colors, colorTilesLeft, dirColor, dirName, dirRotation, fonts, radius } from '@/theme';
 import { plural } from '@/utils/plural';
 
@@ -40,10 +50,12 @@ type Props = {
   movesMade: number;
   /** Extra fuse moves granted by a continue. */
   fuseBonus: number;
+  /** A tile sliding into another to merge. */
+  merging: { id: number; intoId: number } | null;
   onTap: (tile: Tile) => void;
 };
 
-export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonus, onTap }: Props) {
+export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonus, merging, onTap }: Props) {
   const { width } = useWindowDimensions();
   // Whole-pixel cells in explicit rows: a wrapping grid with fractional widths can push a
   // cell onto the next line on some screen widths, drawing tiles away from their real cell.
@@ -51,16 +63,25 @@ export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonu
   const byCell = new Map(remaining.map((t) => [t.row * level.size + t.col, t]));
   const cleared = clearedByColor(level.tiles, remaining);
   const rows = Array.from({ length: level.size }, (_, r) => r);
+  const slider = merging && remaining.find((t) => t.id === merging.id);
+  const into = merging && remaining.find((t) => t.id === merging.intoId);
+  const slide =
+    slider && into
+      ? { x: (into.col - slider.col) * (cell + GAP), y: (into.row - slider.row) * (cell + GAP) }
+      : null;
 
   return (
     <View style={styles.board}>
       {rows.map((r) => (
-        <View key={r} style={styles.row}>
+        // The sliding tile is drawn above the cells it passes over.
+        <View key={r} style={[styles.row, slider?.row === r && styles.above]}>
           {rows.map((c) => {
             const i = r * level.size + c;
             const tile = byCell.get(i);
             return (
-              <View key={i} style={[styles.cell, { width: cell, height: cell }]}>
+              <View
+                key={i}
+                style={[styles.cell, { width: cell, height: cell }, slider && tile?.id === slider.id && styles.above]}>
                 <View style={styles.dot} />
                 {tile && (
                   <TileButton
@@ -70,6 +91,7 @@ export function Board({ level, remaining, blockedId, hintId, movesMade, fuseBonu
                     hinted={hintId === tile.id}
                     locksLeft={lockRemaining(tile, cleared)}
                     fuseLeft={tile.fuse === undefined ? null : fuseMovesLeft(tile, movesMade, fuseBonus)}
+                    slide={slider && tile.id === slider.id ? slide : null}
                     onPress={() => onTap(tile)}
                   />
                 )}
@@ -89,6 +111,7 @@ function TileButton({
   hinted,
   locksLeft,
   fuseLeft,
+  slide,
   onPress,
 }: {
   tile: Tile;
@@ -98,9 +121,33 @@ function TileButton({
   locksLeft: number;
   /** Moves left before this fuse tile burns out; null for other tiles. */
   fuseLeft: number | null;
+  /** Where to slide to (in pixels) while merging into another tile. */
+  slide: { x: number; y: number } | null;
   onPress: () => void;
 }) {
   const shake = useSharedValue(0);
+  const slideX = useSharedValue(0);
+  const slideY = useSharedValue(0);
+  const pop = useSharedValue(1);
+  const weight = weightOf(tile);
+  const lastWeight = useRef(weight);
+
+  useEffect(() => {
+    if (!slide) return;
+    slideX.value = withTiming(slide.x, { duration: MERGE_MS });
+    slideY.value = withTiming(slide.y, { duration: MERGE_MS });
+  }, [slide, slideX, slideY]);
+
+  // When a tile merges in, the block pops as the tile arrives.
+  useEffect(() => {
+    if (weight > lastWeight.current) {
+      pop.value = withDelay(
+        MERGE_MS - 20,
+        withSequence(withTiming(1.16, { duration: 90 }), withTiming(1, { duration: 140 })),
+      );
+    }
+    lastWeight.current = weight;
+  }, [pop, weight]);
 
   useEffect(() => {
     if (!blocked) return;
@@ -114,15 +161,20 @@ function TileButton({
   }, [blocked, shake, tile.dir]);
 
   const horizontal = tile.dir === 'L' || tile.dir === 'R';
-  const shakeStyle = useAnimatedStyle(() =>
-    horizontal ? { transform: [{ translateX: shake.value }] } : { transform: [{ translateY: shake.value }] },
-  );
+  const motion = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: slideX.value + (horizontal ? shake.value : 0) },
+      { translateY: slideY.value + (horizontal ? 0 : shake.value) },
+      { scale: pop.value },
+    ],
+  }));
 
   return (
-    <Animated.View exiting={exitFor(tile.dir)} style={[StyleSheet.absoluteFill, shakeStyle]}>
+    // A merging tile vanishes into its block instead of sliding off the board.
+    <Animated.View exiting={slide ? undefined : exitFor(tile.dir)} style={[StyleSheet.absoluteFill, motion]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${tile.chain ? 'Chain arrow' : 'Arrow'} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
+        accessibilityLabel={`${tile.chain ? 'Chain arrow' : weight > 1 ? `Block of ${weight} arrows` : 'Arrow'} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
         accessibilityHint={
           fuseLeft !== null
             ? `Fuse. Clear it within ${plural(fuseLeft, 'move')}`
@@ -148,6 +200,11 @@ function TileButton({
             <ArrowIcon size={Math.round(size * (fuseLeft !== null ? 0.4 : 0.5))} color={colors.ink} />
           )}
         </View>
+        {weight > 1 && (
+          <View pointerEvents="none" style={[styles.mergeBadge, { height: Math.round(size * 0.36) }]}>
+            <Txt style={[styles.mergeCount, { fontSize: Math.round(size * 0.24) }]}>×{weight}</Txt>
+          </View>
+        )}
         {fuseLeft !== null && (
           <>
             <View pointerEvents="none" style={styles.fuseRing} />
@@ -201,6 +258,18 @@ const styles = StyleSheet.create({
     gap: GAP,
   },
   row: { flexDirection: 'row', gap: GAP },
+  above: { zIndex: 2, elevation: 2 },
+  mergeBadge: {
+    position: 'absolute',
+    bottom: 3,
+    left: 3,
+    paddingHorizontal: 5,
+    borderRadius: 999,
+    backgroundColor: colors.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mergeCount: { fontFamily: fonts.display, color: colors.ink },
   cell: {
     borderRadius: radius.sm,
     backgroundColor: colors.cell,
