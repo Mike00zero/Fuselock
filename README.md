@@ -54,7 +54,7 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 - **Mistakes:** the level is lost on the 4th blocked tap (`MAX_MISTAKES` in `engine.ts`).
 - **Move limit:** the moves a careful play-through needs, plus a small spare (`moveAllowance` in `difficultyFor`: 3 for levels 1–3, 2 for levels 4–10, then 1). The careful play-through (`playRoute`) merges whenever it can and avoids clears that waste a merge, so careless play runs out. A test checks that more than 80% of levels from 11 on can't be finished without merging. Undo puts the board back but not the move it used.
 - **Stuck:** after every move, `minTapsLeft` works out the fewest moves that could still clear the board. A tile can only merge if a tile of its color and direction is still ahead in its line, since tiles never move except to leave. If the moves used plus that minimum are more than the limit, the level is lost straight away with a "Stuck!" popup, instead of making the player play out a lost board. A test checks the minimum is never too high, so the popup never fires on a board that can still be won.
-- **Fuse tiles** (dark ring plus countdown, from level 20 and in the Daily Fuse) must be cleared before the countdown reaches 0. The generator plays a winning route that goes for each fuse (`playRoute`) and sets the deadline to that move plus `fuseSlack`, so every fuse level can be won but wasted moves get punished. Hints follow that route.
+- **Fuse tiles** (dark ring, countdown chip and a little lit fuse like the app icon's, drawn by `src/components/fuse-cord.tsx`; from level 20 and in the Daily Fuse) must be cleared before the countdown reaches 0. The generator plays a winning route that goes for each fuse (`playRoute`) and sets the deadline to that move plus `fuseSlack`, so every fuse level can be won but wasted moves get punished. Hints follow that route.
 
 After losing, the player can try again or continue once (`CONTINUE_BONUS` in `use-game.ts`): +1 mistake, +3 fuse moves or +5 moves. Continuing costs a rewarded ad, or is free with Pro. When out of moves or stuck, continuing adds 5 moves, or enough to make the board winnable again if that's more.
 
@@ -66,6 +66,10 @@ Sound effects are synthesized by `scripts/make-sounds.mjs` (no samples, no licen
 - Events: tile slides off (`slide`), merged block clears (`blockClear`), merge (`merge2`–`merge5`, higher for bigger blocks), chain waves (`chain1`–`chain6`, climbing), blocked tap (`blocked`), lock opens (`unlock`), fuse at 2 or fewer moves (`tick`), Undo (`click`), win and lose.
 - The speaker button on the game screen turns sound off or on (saved as `soundOn`).
 - The `expo-audio` config plugin is set with no microphone and no background audio, so the app asks for no extra permissions.
+
+## App icon
+
+`scripts/make-icon.mjs` draws the icon (four arrow tiles in a pinwheel: a fuse tile with a lit fuse, a chain tile, a locked tile and a plain one) and writes `icon.png`, the Android adaptive layers (background, foreground, monochrome for themed icons), `splash-icon.png` and `favicon.png` into `assets/images`. Edit the drawing in that script and run `node scripts/make-icon.mjs` (macOS only: it renders with `scripts/render-svg.swift`). iOS uses `icon.png`.
 
 ## Going live with ads and Pro
 
@@ -81,5 +85,4 @@ The stub `purchasePro` always succeeds so you can test Pro in development. On th
 - Themes (planned post-launch update).
 - Past Daily Fuses for Pro (the paywall lists it; there's no archive screen yet).
 - A real "Top X% today" figure (needs a small backend).
-- App icon and splash art (still the Expo defaults).
 - Analytics events (level start/finish/fail, hint use, ad views, Pro purchases).

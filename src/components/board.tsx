@@ -13,6 +13,7 @@ import Animated, {
   ZoomOut,
 } from "react-native-reanimated";
 
+import { FuseCord } from "@/components/fuse-cord";
 import { ArrowIcon, ChainArrowIcon, LockIcon } from "@/components/icons";
 import { Txt } from "@/components/ui";
 import {
@@ -269,6 +270,7 @@ function TileButton({
           {fuseLeft !== null && (
             <>
               <View pointerEvents="none" style={styles.fuseRing} />
+              <FuseCord size={size} urgent={fuseLeft <= 2} />
               <View
                 pointerEvents="none"
                 style={[
