@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArrowIcon, CalendarIcon, CrownIcon, FlameIcon, LockIcon } from '@/components/icons';
@@ -75,6 +75,7 @@ export function HomeScreen() {
             {done} / {levels.length} levels · {chapterStars} ★
           </Txt>
         </View>
+        {__DEV__ && <DevLevelJump />}
       </View>
 
       <ScrollView
@@ -151,6 +152,56 @@ function LevelNode({ n, current, stars }: { n: number; current: number; stars: n
         {'★'.repeat(stars)}
         <Txt style={{ color: '#4A5487', fontSize: 13 }}>{'★'.repeat(3 - stars)}</Txt>
       </Txt>
+    </View>
+  );
+}
+
+/** Quick buttons for the levels where new challenges start. */
+const TEST_LEVELS = [16, 20, 31, 71, 126];
+
+/**
+ * Development builds only (never in a store build): open any level in test mode, without
+ * playing up to it. Test plays save nothing, so real progress stays where it is.
+ */
+function DevLevelJump() {
+  const [typed, setTyped] = useState('');
+  const open = (n: number) => router.push(`/level/${n}?test=1`);
+  const typedLevel = parseInt(typed, 10);
+  return (
+    <View style={styles.dev}>
+      <Txt variant="label">Dev only · test any level (progress not saved)</Txt>
+      <View style={styles.devRow}>
+        {TEST_LEVELS.map((n) => (
+          <Pressable
+            key={n}
+            accessibilityRole="button"
+            accessibilityLabel={`Test level ${n}`}
+            onPress={() => open(n)}
+            style={({ pressed }) => [styles.devChip, pressed && { opacity: 0.7 }]}>
+            <Txt style={{ fontFamily: fonts.bodySemi, fontSize: 14 }}>{n}</Txt>
+          </Pressable>
+        ))}
+        <TextInput
+          value={typed}
+          onChangeText={(t) => setTyped(t.replace(/[^0-9]/g, ''))}
+          onSubmitEditing={() => typedLevel > 0 && open(typedLevel)}
+          placeholder="#"
+          placeholderTextColor={colors.muted}
+          keyboardType="number-pad"
+          returnKeyType="go"
+          maxLength={4}
+          accessibilityLabel="Level number to test"
+          style={styles.devInput}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open typed level"
+          disabled={!(typedLevel > 0)}
+          onPress={() => open(typedLevel)}
+          style={({ pressed }) => [styles.devChip, styles.devGo, !(typedLevel > 0) && { opacity: 0.4 }, pressed && { opacity: 0.7 }]}>
+          <Txt style={{ fontFamily: fonts.bodySemi, fontSize: 14, color: colors.ink }}>Go</Txt>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -254,6 +305,35 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chapterRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  dev: {
+    gap: 8,
+    padding: 10,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.locked,
+  },
+  devRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+  devChip: {
+    minWidth: 40,
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  devGo: { backgroundColor: colors.sun },
+  devInput: {
+    width: 56,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: colors.cell,
+    color: colors.text,
+    fontFamily: fonts.bodySemi,
+    fontSize: 14,
+    textAlign: 'center',
+  },
   path: { paddingHorizontal: 60, paddingVertical: 24, gap: 18 },
   nodeRow: { width: '100%' },
   nodeWrap: { alignItems: 'center', gap: 6, minWidth: NODE + 32 },

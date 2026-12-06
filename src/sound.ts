@@ -16,6 +16,8 @@ const SOURCES = {
   chain5: require('../assets/sounds/chain5.wav'),
   chain6: require('../assets/sounds/chain6.wav'),
   unlock: require('../assets/sounds/unlock.wav'),
+  crack: require('../assets/sounds/crack.wav'),
+  spin: require('../assets/sounds/spin.wav'),
   tick: require('../assets/sounds/tick.wav'),
   click: require('../assets/sounds/click.wav'),
   win: require('../assets/sounds/win.wav'),

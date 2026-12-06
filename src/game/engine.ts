@@ -18,6 +18,13 @@ export type Tile = {
   lock?: { dir: Dir; count: number };
   /** Fuse tiles must be cleared by the end of this move, or the level is lost. */
   fuse?: number;
+  /** Iced tiles: the first tap cracks the ice (and uses a move); after that it's a normal tile. */
+  ice?: boolean;
+  /**
+   * Spinner tiles turn a quarter turn clockwise after every move (merges are free and don't
+   * count). They have their own color: they never merge and don't count toward locks.
+   */
+  spin?: boolean;
   /**
    * Tiles merged into this one during play. Set only on the in-play copy, never on level
    * data. The block leaves as one, worth more points the bigger it is.
@@ -62,9 +69,10 @@ export type Cleared = Record<Dir, number>;
 
 export function clearedByColor(all: Tile[], remaining: Tile[]): Cleared {
   const cleared: Cleared = { U: 0, D: 0, L: 0, R: 0 };
-  for (const t of all) cleared[t.dir]++;
+  // Spinners change direction as they turn, so they have no color to count.
+  for (const t of all) if (!t.spin) cleared[t.dir]++;
   // A merged block still holds its tiles, so they only count once the block leaves.
-  for (const t of remaining) cleared[t.dir] -= weightOf(t);
+  for (const t of remaining) if (!t.spin) cleared[t.dir] -= weightOf(t);
   return cleared;
 }
 
@@ -96,6 +104,19 @@ const STEP: Record<Dir, [number, number]> = {
   L: [0, -1],
   R: [0, 1],
 };
+
+/** The direction a quarter turn clockwise from `dir`. */
+export const CLOCKWISE: Record<Dir, Dir> = { U: 'R', R: 'D', D: 'L', L: 'U' };
+
+/** Turns every spinner a quarter turn clockwise, as happens after each move. */
+function turnSpinners(tiles: Tile[]): Tile[] {
+  return tiles.some((t) => t.spin) ? tiles.map((t) => (t.spin ? { ...t, dir: CLOCKWISE[t.dir] } : t)) : tiles;
+}
+
+/** The tile with its ice cracked off. */
+function thaw({ ice: _ice, ...tile }: Tile): Tile {
+  return tile;
+}
 
 /** Small, fast, seedable PRNG (mulberry32). Same seed → same levels on every device. */
 export function createRng(seed: number) {
@@ -154,8 +175,9 @@ function pathClear(size: number, grid: (number | null)[][], row: number, col: nu
 
 /**
  * The tile a blocked tap merges into: the first tile in this tile's path, if it has the same
- * color and direction, isn't a chain tile and isn't locked. Null when there's no such tile
- * (including when the path is clear).
+ * color and direction, isn't a chain tile, a spinner or iced, and isn't locked. Null when
+ * there's no such tile (including when the path is clear). Spinners and iced tiles can't
+ * merge themselves either.
  *
  * Merging can never get a level stuck. The tapped tile was waiting on the tile ahead anyway:
  * once that one leaves, the cells it passed are clear. So merging is the same as removing
@@ -163,17 +185,23 @@ function pathClear(size: number, grid: (number | null)[][], row: number, col: nu
  * paths, never blocks them.
  */
 export function mergeTarget(size: number, tiles: Tile[], tile: Tile, cleared: Cleared): Tile | null {
+  if (tile.spin || tile.ice) return null;
   const at = new Map(tiles.map((t) => [t.row * size + t.col, t]));
   const [dr, dc] = STEP[tile.dir];
   let r = tile.row + dr;
   let c = tile.col + dc;
   while (r >= 0 && r < size && c >= 0 && c < size) {
     const ahead = at.get(r * size + c);
-    if (ahead) return ahead.dir === tile.dir && !ahead.chain && !isLocked(ahead, cleared) ? ahead : null;
+    if (ahead) return canJoin(tile, ahead) && !isLocked(ahead, cleared) ? ahead : null;
     r += dr;
     c += dc;
   }
   return null;
+}
+
+/** True if `back` could merge into `ahead`, locks aside. */
+function canJoin(back: Tile, ahead: Tile) {
+  return ahead.dir === back.dir && !ahead.chain && !ahead.spin && !ahead.ice;
 }
 
 /** The block formed when `back` merges into `front`. It keeps the earliest fuse deadline. */
@@ -186,9 +214,12 @@ export function mergeInto(front: Tile, back: Tile): Tile {
   return block;
 }
 
-/** What one tap does: a tile leaves (exit) or slides into the tile ahead (merge). */
+/**
+ * What one tap does: a tile leaves (exit), slides into the tile ahead (merge), or has its ice
+ * cracked (crack). Exits and cracks are moves, so spinners turn after them; merges are free.
+ */
 export type TapResult = {
-  kind: 'exit' | 'merge';
+  kind: 'exit' | 'merge' | 'crack';
   /** For a merge: the tile merged into, and the block it became. */
   into?: Tile;
   block?: Tile;
@@ -207,11 +238,17 @@ export type TapResult = {
 export function applyTap(size: number, all: Tile[], tiles: Tile[], tile: Tile): TapResult | null {
   const cleared = clearedByColor(all, tiles);
   if (tile.chain || isLocked(tile, cleared)) return null;
+  if (tile.ice) {
+    // Cracking ice removes nothing, so it can't set off a chain.
+    const next = turnSpinners(tiles.map((t) => (t.id === tile.id ? thaw(t) : t)));
+    return { kind: 'crack', next, waves: [], left: next };
+  }
   let next: Tile[];
   let into: Tile | undefined;
   let block: Tile | undefined;
   if (canExit(size, tiles, tile)) {
-    next = tiles.filter((t) => t.id !== tile.id);
+    // Spinners only turn, never move, so turning them before chains resolve changes nothing.
+    next = turnSpinners(tiles.filter((t) => t.id !== tile.id));
   } else {
     into = mergeTarget(size, tiles, tile, cleared) ?? undefined;
     if (!into) return null;
@@ -226,34 +263,50 @@ export function applyTap(size: number, all: Tile[], tiles: Tile[], tile: Tile): 
 
 /**
  * The fewest moves that could still clear the board. Each tile needs a tap to leave, unless
- * it merges into another (merges are free). A tile can only ever merge if a tile of its
- * color and direction is somewhere ahead in its line: tiles never move except to leave, so
- * once the last one ahead is gone, that tile's chance to merge is gone for good.
+ * it merges into another (merges are free), and iced tiles need one more to crack. A tile can
+ * only ever merge if a tile of its color and direction is somewhere ahead in its line: tiles
+ * never move except to leave, so once the last one ahead is gone, that tile's chance to merge
+ * is gone for good. (An iced tile ahead still counts, since it can be cracked first.)
+ * Spinners never merge.
  */
 export function minTapsLeft(size: number, tiles: Tile[]): number {
   const at = new Map(tiles.map((t) => [t.row * size + t.col, t]));
   let taps = 0;
   for (const t of tiles) {
     if (t.chain) continue; // chain tiles leave by themselves
-    const [dr, dc] = STEP[t.dir];
-    let r = t.row + dr;
-    let c = t.col + dc;
+    if (t.ice) taps++;
     let canMerge = false;
-    while (!canMerge && r >= 0 && r < size && c >= 0 && c < size) {
-      const ahead = at.get(r * size + c);
-      canMerge = !!ahead && ahead.dir === t.dir && !ahead.chain;
-      r += dr;
-      c += dc;
+    if (!t.spin) {
+      const [dr, dc] = STEP[t.dir];
+      let r = t.row + dr;
+      let c = t.col + dc;
+      while (!canMerge && r >= 0 && r < size && c >= 0 && c < size) {
+        const ahead = at.get(r * size + c);
+        canMerge = !!ahead && ahead.dir === t.dir && !ahead.chain && !ahead.spin;
+        r += dr;
+        c += dc;
+      }
     }
     if (!canMerge) taps++;
   }
   return taps;
 }
 
-/** Tiles that can leave right now, and which of them don't throw away a merge. */
+/**
+ * True if any tap would do something. Without spinners there's always one, but spinners
+ * can jam: say the last two point at each other. Nothing else can move, so they never turn.
+ */
+export function hasMove(size: number, all: Tile[], tiles: Tile[]): boolean {
+  return tiles.some((t) => applyTap(size, all, tiles, t) !== null);
+}
+
+/**
+ * Moves available right now (tiles that can leave, and ice that can be cracked), and which
+ * of them don't throw away a merge.
+ */
 function exitChoices(size: number, all: Tile[], tiles: Tile[]) {
   const cleared = clearedByColor(all, tiles);
-  const exits = tiles.filter((t) => !t.chain && !isLocked(t, cleared) && canExit(size, tiles, t));
+  const exits = tiles.filter((t) => !t.chain && !isLocked(t, cleared) && (t.ice || canExit(size, tiles, t)));
   const best = minTapsLeft(size, tiles) - 1;
   const keepsMerges = (t: Tile) => minTapsLeft(size, applyTap(size, all, tiles, t)!.left) === best;
   return { exits, keepsMerges };
@@ -315,6 +368,9 @@ export type Difficulty = {
   fuseSlack: number;
   /** Spare moves beyond what a careful play-through needs. */
   moveAllowance: number;
+  /** How many iced tiles, and how many spinners. */
+  ice: number;
+  spinners: number;
 };
 
 /** First level whose intro explains merging (merges can happen on any level). */
@@ -329,15 +385,22 @@ export const LOCK_START_LEVEL = 31;
 /** First level on the path with fuse tiles. */
 export const FUSE_START_LEVEL = 20;
 
+/** First level on the path with iced tiles. */
+export const ICE_START_LEVEL = 71;
+
+/** First level on the path with spinner tiles. */
+export const SPIN_START_LEVEL = 126;
+
 /** Difficulty curve for the level path. Tune these numbers with playtest data. */
 export function difficultyFor(n: number): Difficulty {
   const noLocks = { locks: 0, maxLock: 0 };
   const noFuses = { fuses: 0, fuseSlack: 0 };
+  const none = { ice: 0, spinners: 0 };
   const chain = n >= CHAIN_START_LEVEL;
   const fuse = n >= FUSE_START_LEVEL;
   const lock = n >= LOCK_START_LEVEL;
-  if (n <= 3) return { size: 4, fill: 0.6, tangle: 0.2, chain: 0, ...noLocks, ...noFuses, moveAllowance: 3 };
-  if (n <= 10) return { size: 5, fill: 0.7, tangle: 0.4, chain: 0, ...noLocks, ...noFuses, moveAllowance: 2 };
+  if (n <= 3) return { size: 4, fill: 0.6, tangle: 0.2, chain: 0, ...noLocks, ...noFuses, moveAllowance: 3, ...none };
+  if (n <= 10) return { size: 5, fill: 0.7, tangle: 0.4, chain: 0, ...noLocks, ...noFuses, moveAllowance: 2, ...none };
   if (n <= 25)
     return {
       size: 6,
@@ -347,6 +410,7 @@ export function difficultyFor(n: number): Difficulty {
       ...noLocks,
       ...(fuse ? { fuses: 1, fuseSlack: 3 } : noFuses), // a gentle first taste of fuses
       moveAllowance: 1,
+      ...none,
     };
   if (n <= 60)
     return {
@@ -358,6 +422,7 @@ export function difficultyFor(n: number): Difficulty {
       fuses: 1,
       fuseSlack: 2,
       moveAllowance: 1,
+      ...none,
     };
   if (n <= 90)
     return {
@@ -370,7 +435,10 @@ export function difficultyFor(n: number): Difficulty {
       fuses: 1,
       fuseSlack: 2,
       moveAllowance: 1,
+      ice: n >= ICE_START_LEVEL ? 3 : 0,
+      spinners: 0,
     };
+  const spin = n >= SPIN_START_LEVEL;
   return {
     size: 8,
     fill: 0.88,
@@ -381,6 +449,8 @@ export function difficultyFor(n: number): Difficulty {
     fuses: 2,
     fuseSlack: 1,
     moveAllowance: 1,
+    ice: spin ? 3 : 4,
+    spinners: !spin ? 0 : n < 160 ? 2 : 3,
   };
 }
 
@@ -394,6 +464,9 @@ export const DAILY_DIFFICULTY: Difficulty = {
   fuses: 1,
   fuseSlack: 2,
   moveAllowance: 1,
+  // Kept free of ice and spinners, so the Daily never shows a challenge before its level intro.
+  ice: 0,
+  spinners: 0,
 };
 
 /**
@@ -402,7 +475,7 @@ export const DAILY_DIFFICULTY: Difficulty = {
  * Removing tiles in the reverse of the order they were added then always works.
  */
 export function generateLevel(seed: number, difficulty: Difficulty): Level {
-  const { size, fill, tangle, chain, locks, maxLock, fuses, fuseSlack, moveAllowance } = difficulty;
+  const { size, fill, tangle, chain, locks, maxLock, fuses, fuseSlack, moveAllowance, ice, spinners } = difficulty;
   const rand = createRng(seed);
   const grid: (number | null)[][] = Array.from({ length: size }, () => Array(size).fill(null));
   const tiles: Tile[] = [];
@@ -434,6 +507,13 @@ export function generateLevel(seed: number, difficulty: Difficulty): Level {
     }
   }
 
+  // Spinners and ice go on before locks, since locks count the tiles of their color.
+  const spinning = spinners > 0 ? shuffle(tiles.filter((t) => !t.chain), rand).slice(0, spinners) : [];
+  for (const t of spinning) t.spin = true;
+  if (ice > 0) {
+    for (const t of shuffle(tiles.filter((t) => !t.chain && !t.spin), rand).slice(0, ice)) t.ice = true;
+  }
+
   if (locks > 0) addLocks(tiles, grid, size, locks, maxLock, rand);
 
   // Fuses: pick tiles buried under at least two others, play a winning route that goes for
@@ -442,11 +522,21 @@ export function generateLevel(seed: number, difficulty: Difficulty): Level {
   const fuseTiles =
     fuses > 0
       ? shuffle(
-          tiles.filter((t) => !t.chain && !t.lock && blockersOf(size, tiles, t).filter((b) => !b.chain).length >= 2),
+          tiles.filter(
+            (t) =>
+              !t.chain && !t.lock && !t.ice && !t.spin && blockersOf(size, tiles, t).filter((b) => !b.chain).length >= 2,
+          ),
           rand,
         ).slice(0, fuses)
       : [];
-  const route = playRoute(size, tiles, fuseTiles);
+  let route = playRoute(size, tiles, fuseTiles);
+  // Spinners can jam the route. Calm them one at a time (each becomes a normal tile, pointing
+  // the way it was placed) until the route clears the board. Locks stay safe: a calmed
+  // spinner only adds a tile of its color.
+  while (!route.cleared && spinning.length) {
+    delete spinning.pop()!.spin;
+    route = playRoute(size, tiles, fuseTiles);
+  }
   // At least 3 moves, so a fuse never feels like a trick. A later deadline only makes it easier.
   for (const t of fuseTiles) t.fuse = Math.max(3, route.removedAt.get(t.id)! + fuseSlack);
 
@@ -483,8 +573,9 @@ export function blockersOf(size: number, tiles: Tile[], tile: Tile): Tile[] {
 /**
  * Plays the level like a careful player: merge whenever possible (free), work toward each
  * target tile in turn (clearing its blockers, then the tile itself), and otherwise clear
- * tiles that don't throw away a merge. Respects chains and locks. Returns every tap made
- * (merges included), the moves used (merges are free), and the move each tile left on.
+ * tiles (or crack ice) without throwing away a merge. Respects chains, locks, ice and
+ * spinners. Returns every tap made (merges included), the moves used (merges are free), the
+ * move each tile left on, and whether it cleared the board (spinners can jam it).
  */
 export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
   let left = [...tiles];
@@ -499,6 +590,8 @@ export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
     if (result.kind === 'exit') {
       moves++;
       for (const m of membersOf(tile)) removedAt.set(m.id, moves);
+    } else if (result.kind === 'crack') {
+      moves++;
     } else {
       merges++;
     }
@@ -512,7 +605,7 @@ export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
       continue;
     }
     const { exits, keepsMerges } = exitChoices(size, tiles, left);
-    if (!exits.length) break; // Can't happen: lock rule guarantees a legal tap.
+    if (!exits.length) break; // Only spinners can jam; without them the lock rule guarantees a legal tap.
     while (pending.length && !left.some((t) => t.id === pending[0].id || t.merged?.some((m) => m.id === pending[0].id))) {
       pending.shift();
     }
@@ -525,7 +618,7 @@ export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
     }
     play(pool.find(keepsMerges) ?? pool[0]);
   }
-  return { plan, removedAt, moves, merges };
+  return { plan, removedAt, moves, merges, cleared: left.length === 0 };
 }
 
 /**
@@ -547,7 +640,9 @@ function addLocks(
   rand: () => number,
 ) {
   const startsFree = (t: Tile) => pathClear(size, grid, t.row, t.col, t.dir);
-  const candidates = tiles.filter((t) => !t.chain);
+  // Spinners have no color, so they neither get locks nor count toward them. Iced tiles count
+  // (they can always be cracked and cleared) but don't get locks.
+  const candidates = tiles.filter((t) => !t.chain && !t.spin);
   const free = shuffle(candidates.filter(startsFree), rand);
   const blocked = shuffle(
     candidates.filter((t) => !startsFree(t)),
@@ -567,8 +662,9 @@ function addLocks(
     for (const t of pool) if (out.length < n && !out.includes(t)) out.push(t);
     return out;
   };
-  const fromFree = take(free, Math.min(Math.ceil(locks / 2), Math.max(0, free.length - 2)));
-  const picked = [...fromFree, ...take(blocked, locks - fromFree.length)];
+  const lockable = (pool: Tile[]) => pool.filter((t) => !t.ice);
+  const fromFree = take(lockable(free), Math.min(Math.ceil(locks / 2), Math.max(0, free.length - 2)));
+  const picked = [...fromFree, ...take(lockable(blocked), locks - fromFree.length)];
 
   const openAtStart = free.filter((t) => !fromFree.includes(t));
   for (const t of picked) {

@@ -9,6 +9,10 @@ import {
   canExit,
   FUSE_START_LEVEL,
   CHAIN_START_LEVEL,
+  CLOCKWISE,
+  hasMove,
+  ICE_START_LEVEL,
+  SPIN_START_LEVEL,
   clearedByColor,
   createRng,
   isLocked,
@@ -235,7 +239,7 @@ function followPlan(level: ReturnType<typeof generateLevel>, label: string) {
     assert.ok(tile, `${label}: plan taps tile ${id} that is already gone`);
     const result = applyTap(level.size, level.tiles, left, tile!);
     assert.ok(result, `${label}: plan taps tile ${id}, which does nothing`);
-    if (result!.kind === 'exit') moves++;
+    if (result!.kind !== 'merge') moves++;
     left = result!.left;
     assert.equal(burntFuse(left, moves), null, `${label}: a fuse burned out on move ${moves}`);
     assert.ok(moves + minTapsLeft(level.size, left) <= level.moveLimit, `${label}: plan would be called stuck`);
@@ -262,7 +266,7 @@ test('move limit is the careful play-through plus the spare allowance', () => {
 test('the stuck check never fires on a board that can still be won in time', () => {
   // minTapsLeft must be a true lower bound: from any position reached in play, the rest of
   // the game always takes at least that many moves.
-  for (let n = 1; n <= 150; n++) {
+  for (let n = 1; n <= 200; n++) {
     const level = generateLevel(levelSeed(n), difficultyFor(n));
     for (let seed = 1; seed <= 4; seed++) {
       const rand = createRng(seed);
@@ -274,10 +278,16 @@ test('the stuck check never fires on a board that can still be won in time', () 
         bounds.push(minTapsLeft(level.size, left));
         movesAt.push(moves);
         const options = left.map((t) => applyTap(level.size, level.tiles, left, t)).filter((r) => r !== null);
+        if (!options.length) {
+          // Only spinners can jam. The game is lost then, so there's no finish to check.
+          assert.ok(left.some((t) => t.spin), `level ${n}: no legal tap, and no spinners to blame`);
+          break;
+        }
         const pick = options[Math.floor(rand() * options.length)]!;
-        if (pick.kind === 'exit') moves++;
+        if (pick.kind !== 'merge') moves++;
         left = pick.left;
       }
+      if (left.length) continue;
       bounds.forEach((b, i) => assert.ok(moves - movesAt[i] >= b, `level ${n}: bound ${b} too high`));
     }
   }
@@ -461,4 +471,101 @@ test('merging never gets a level stuck, even with locks and chains', () => {
     for (let seed = 1; seed <= 6; seed++) merges += randomPlayWithMerges(`daily ${d}`, seed, level);
   }
   assert.ok(merges > 1000, `merges should come up often in play (got ${merges})`);
+});
+
+test('ice and spinners only appear from their start levels, never on chain or locked tiles', () => {
+  for (let n = 1; n < ICE_START_LEVEL; n++) {
+    assert.ok(generateLevel(levelSeed(n), difficultyFor(n)).tiles.every((t) => !t.ice && !t.spin), `level ${n}`);
+  }
+  for (let n = ICE_START_LEVEL; n < SPIN_START_LEVEL; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    assert.ok(level.tiles.some((t) => t.ice), `level ${n} should have ice`);
+    assert.ok(level.tiles.every((t) => !t.spin), `level ${n} should have no spinners`);
+  }
+  let spinLevels = 0;
+  for (let n = SPIN_START_LEVEL; n <= 300; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    if (level.tiles.some((t) => t.spin)) spinLevels++;
+    for (const t of level.tiles) {
+      if (t.ice || t.spin) assert.ok(!t.chain && !t.lock && t.fuse === undefined, `level ${n}: tile ${t.id}`);
+      assert.ok(!(t.ice && t.spin), `level ${n}: tile ${t.id} is both iced and spinning`);
+    }
+  }
+  assert.ok(spinLevels > 160, `spinners should be on nearly every late level (${spinLevels} of 175)`);
+  for (let d = 0; d < 60; d++) {
+    const daily = generateLevel(dailySeed(new Date(2026, 0, 1 + d)), DAILY_DIFFICULTY);
+    assert.ok(daily.tiles.every((t) => !t.ice && !t.spin), 'the Daily stays free of ice and spinners');
+  }
+});
+
+test('the first tap cracks ice and uses a move, even when the tile is blocked', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 0, col: 0, dir: 'R', ice: true },
+    { id: 1, row: 0, col: 2, dir: 'U' },
+  ];
+  const crack = applyTap(3, tiles, tiles, tiles[0])!;
+  assert.equal(crack.kind, 'crack');
+  assert.equal(crack.left.length, 2, 'cracking removes nothing');
+  assert.equal(crack.left[0].ice, undefined);
+  assert.equal(applyTap(3, tiles, crack.left, crack.left[0]), null, 'cracked and still blocked: a mistake');
+  const free = applyTap(3, tiles, [crack.left[0]], crack.left[0])!;
+  assert.equal(free.kind, 'exit');
+  assert.equal(minTapsLeft(3, tiles), 3, 'the crack counts toward the moves needed');
+});
+
+test('nothing merges into ice, and ice must crack before it can merge', () => {
+  const none = { U: 0, D: 0, L: 0, R: 0 };
+  const back: Tile = { id: 1, row: 0, col: 3, dir: 'L' };
+  const front: Tile = { id: 2, row: 0, col: 1, dir: 'L' };
+  assert.equal(mergeTarget(4, [back, { ...front, ice: true }], back, none), null);
+  assert.equal(mergeTarget(4, [{ ...back, ice: true }, front], { ...back, ice: true }, none), null);
+  // A tile behind an iced one could still merge once the ice cracks.
+  assert.equal(minTapsLeft(4, [back, { ...front, ice: true }]), 2);
+});
+
+test('spinners turn clockwise after every move but not after merges', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 1, col: 1, dir: 'U', spin: true },
+    { id: 1, row: 0, col: 1, dir: 'L' },
+    { id: 2, row: 3, col: 3, dir: 'D' },
+    { id: 3, row: 3, col: 0, dir: 'R' },
+    { id: 4, row: 3, col: 1, dir: 'R' },
+  ];
+  const exit = applyTap(4, tiles, tiles, tiles[2])!;
+  assert.equal(exit.left.find((t) => t.id === 0)!.dir, 'R');
+  const merge = applyTap(4, tiles, exit.left, exit.left.find((t) => t.id === 3)!)!;
+  assert.equal(merge.kind, 'merge');
+  assert.equal(merge.left.find((t) => t.id === 0)!.dir, 'R', 'merges are free and don’t turn spinners');
+  assert.deepEqual(['U', 'R', 'D', 'L'].map((d) => CLOCKWISE[d as 'U']), ['R', 'D', 'L', 'U']);
+});
+
+test('spinners never merge and don’t count toward locks', () => {
+  const none = { U: 0, D: 0, L: 0, R: 0 };
+  const a: Tile = { id: 1, row: 0, col: 3, dir: 'L' };
+  const b: Tile = { id: 2, row: 0, col: 1, dir: 'L', spin: true };
+  assert.equal(mergeTarget(4, [a, b], a, none), null, 'nothing merges into a spinner');
+  assert.equal(mergeTarget(4, [{ ...b, col: 3 }, { ...a, col: 1 }], { ...b, col: 3 }, none), null, 'a spinner can’t merge');
+  assert.equal(clearedByColor([a, b], [a]).L, 0, 'a spinner leaving opens no lock');
+});
+
+test('spinners pointing at each other with nothing else to tap are jammed', () => {
+  const tiles: Tile[] = [
+    { id: 0, row: 0, col: 0, dir: 'R', spin: true },
+    { id: 1, row: 0, col: 1, dir: 'L', spin: true },
+  ];
+  assert.equal(hasMove(2, tiles, tiles), false);
+  assert.equal(hasMove(2, tiles, [{ ...tiles[0], dir: 'U' }, tiles[1]]), true);
+});
+
+test('every move in a level’s plan is legal, and hints always find a move, on ice and spinner levels', () => {
+  for (let n = ICE_START_LEVEL; n <= 300; n += 3) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    let left = [...level.tiles];
+    for (const id of level.plan) {
+      const hint = findHint(level, left);
+      assert.ok(hint && applyTap(level.size, level.tiles, left, hint), `level ${n}: hint does nothing`);
+      left = applyTap(level.size, level.tiles, left, left.find((t) => t.id === id)!)!.left;
+    }
+    assert.equal(left.length, 0);
+  }
 });

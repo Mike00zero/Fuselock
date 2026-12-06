@@ -40,6 +40,10 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 - **Chain tiles** (double arrows, from level 16 and in the Daily Fuse) launch by themselves the moment their path clears, which can set off more chain tiles. `resolveChains` works out the waves; a whole chain reaction counts as one move, and Undo puts it all back. Chain tiles always start blocked, and removing tiles never traps another tile, so levels stay solvable. Tune how many appear with `chain` in `difficultyFor`.
 - **Locked tiles** (padlock plus count, from level 31 and in the Daily Fuse) open once that many other tiles of their own color have been cleared, by tapping or by chains: a blue lock needs blue tiles, a yellow lock yellow ones. Locks go on different colors where possible and each opens on its own. Undo puts tiles back, so a lock can close again. Safety rule in `addLocks`: a lock never asks for more tiles than there are tappable tiles of its color at the start, so the level can never get stuck behind locks. Tune with `locks` and `maxLock` in `difficultyFor`.
 
+- **Iced tiles** (frosted, from level 71) need two taps: the first cracks the ice and uses a move (never a mistake, even if the tile is blocked), the second slides it off. Nothing can merge into ice, and an iced tile can't merge until it's cracked. `minTapsLeft` counts each crack. Ice never goes on chain, locked or fuse tiles. Tune with `ice` in `difficultyFor`.
+- **Spinner tiles** (lavender with a turn badge, from level 126) turn a quarter turn clockwise after every move (clears and cracks; merges are free and don't turn them). They have their own color, so they never merge and don't count toward locks. Spinners can jam (say the last two point at each other), so after each move `hasMove` checks a tap still exists; if not, the "Jammed!" popup offers to take back the last move. The generator plays every level through (`playRoute`), and if spinners would jam that route it turns them back into normal tiles one at a time, so every level can still be won. Tune with `spinners` in `difficultyFor`.
+- The Daily Fuse has no ice or spinners, so it never shows a challenge before its level intro. Levels 1–70 generate exactly as before.
+
 ## Merging and score
 
 - **Merging:** tap a blocked tile, and if the first tile in its path has the same color and direction (empty cells between them are fine), it slides up and merges into that tile instead of counting as a mistake. The block shows ×N and leaves as one once its path is clear. You can't merge into chain tiles or tiles that are still locked. A block keeps its members' earliest fuse deadline. Rules are in `mergeTarget` and `mergeInto`.
@@ -62,8 +66,8 @@ After losing, the player can try again or continue once (`CONTINUE_BONUS` in `us
 
 Sound effects are synthesized by `scripts/make-sounds.mjs` (no samples, no licenses) into `assets/sounds/*.wav`. To change a sound, edit its recipe in that script and run `node scripts/make-sounds.mjs`.
 
-- `src/sound.ts` preloads every sound at startup and plays them with `expo-audio`. It keeps two players per sound so fast taps overlap. Sounds mix with the player's own music and respect the silent switch.
-- Events: tile slides off (`slide`), merged block clears (`blockClear`), merge (`merge2`–`merge5`, higher for bigger blocks), chain waves (`chain1`–`chain6`, climbing), blocked tap (`blocked`), lock opens (`unlock`), fuse at 2 or fewer moves (`tick`), Undo (`click`), win and lose.
+- `src/sound.ts` preloads every sound at startup and plays them with `expo-audio`. It keeps three players per sound so fast taps overlap, each rewound as soon as it finishes. Sounds mix with the player's own music and respect the silent switch.
+- Events: ice cracks (`crack`), spinners turn (`spin`), tile slides off (`slide`), merged block clears (`blockClear`), merge (`merge2`–`merge5`, higher for bigger blocks), chain waves (`chain1`–`chain6`, climbing), blocked tap (`blocked`), lock opens (`unlock`), fuse at 2 or fewer moves (`tick`), Undo (`click`), win and lose.
 - The speaker button on the game screen turns sound off or on (saved as `soundOn`).
 - The `expo-audio` config plugin is set with no microphone and no background audio, so the app asks for no extra permissions.
 

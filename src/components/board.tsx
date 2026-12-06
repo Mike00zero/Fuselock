@@ -14,7 +14,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { FuseCord } from "@/components/fuse-cord";
-import { ArrowIcon, ChainArrowIcon, LockIcon } from "@/components/icons";
+import { IceOverlay } from "@/components/ice";
+import { ArrowIcon, ChainArrowIcon, LockIcon, SpinIcon } from "@/components/icons";
 import { Txt } from "@/components/ui";
 import {
   clearedByColor,
@@ -42,6 +43,9 @@ const PADDING = 12;
 const MAX_WIDTH = 480;
 
 const EXIT_MS = 260;
+const TURN_MS = 220;
+
+const DIR_INDEX: Record<Dir, number> = { U: 0, R: 1, D: 2, L: 3 };
 
 function exitFor(dir: Dir) {
   if (dir === "U") return SlideOutUp.duration(EXIT_MS);
@@ -164,6 +168,19 @@ function TileButton({
   const pop = useSharedValue(1);
   const weight = weightOf(tile);
   const lastWeight = useRef(weight);
+  // Arrow angle in degrees, kept running so a spinner always turns the short way (clockwise
+  // after a move, back counter-clockwise on Undo) instead of whirling from 270° back to 0°.
+  const angle = useSharedValue(DIR_INDEX[tile.dir] * 90);
+  const turned = useRef({ dir: tile.dir, degrees: DIR_INDEX[tile.dir] * 90 });
+
+  useEffect(() => {
+    const last = turned.current;
+    if (tile.dir === last.dir) return;
+    const steps = (DIR_INDEX[tile.dir] - DIR_INDEX[last.dir] + 4) % 4;
+    turned.current = { dir: tile.dir, degrees: last.degrees + (steps === 3 ? -90 : steps * 90) };
+    angle.value = withTiming(turned.current.degrees, { duration: TURN_MS });
+  }, [angle, tile.dir]);
+  const arrowTurn = useAnimatedStyle(() => ({ transform: [{ rotate: `${angle.value}deg` }] }));
 
   useEffect(() => {
     if (!slide) return;
@@ -216,21 +233,25 @@ function TileButton({
       <Animated.View style={[StyleSheet.absoluteFill, motion]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${tile.chain ? "Chain arrow" : weight > 1 ? `Block of ${weight} arrows` : "Arrow"} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
+          accessibilityLabel={`${tile.chain ? "Chain arrow" : tile.spin ? "Spinner" : weight > 1 ? `Block of ${weight} arrows` : "Arrow"} pointing ${dirName[tile.dir]}, row ${tile.row + 1}, column ${tile.col + 1}`}
           accessibilityHint={
-            fuseLeft !== null
-              ? `Fuse. Clear it within ${plural(fuseLeft, "move")}`
-              : locksLeft > 0
-                ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft)} to open it`
-                : tile.chain
-                  ? "Launches by itself once its path is clear"
-                  : undefined
+            tile.ice
+              ? "Iced. The first tap cracks the ice and uses a move"
+              : fuseLeft !== null
+                ? `Fuse. Clear it within ${plural(fuseLeft, "move")}`
+                : locksLeft > 0
+                  ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft)} to open it`
+                  : tile.chain
+                    ? "Launches by itself once its path is clear"
+                    : tile.spin
+                      ? "Turns a quarter turn clockwise after every move"
+                      : undefined
           }
           onPress={onPress}
           style={({ pressed }) => [
             styles.tile,
             {
-              backgroundColor: dirColor[tile.dir],
+              backgroundColor: tile.spin ? colors.spin : dirColor[tile.dir],
               opacity: blocked ? 0.55 : 1,
             },
             hinted && styles.hinted,
@@ -239,7 +260,7 @@ function TileButton({
           ]}
         >
           {tile.chain && <View pointerEvents="none" style={styles.chainRing} />}
-          <View style={{ transform: [{ rotate: dirRotation[tile.dir] }] }}>
+          <Animated.View style={arrowTurn}>
             {tile.chain ? (
               <ChainArrowIcon
                 size={Math.round(size * 0.52)}
@@ -251,7 +272,13 @@ function TileButton({
                 color={colors.ink}
               />
             )}
-          </View>
+          </Animated.View>
+          {tile.spin && (
+            <View pointerEvents="none" style={styles.spinBadge}>
+              <SpinIcon size={Math.round(size * 0.26)} color={colors.ink} strokeWidth={2.6} />
+            </View>
+          )}
+          {tile.ice && <IceOverlay size={size} />}
           {weight > 1 && (
             <View
               pointerEvents="none"
@@ -430,6 +457,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   fuseCount: { fontFamily: fonts.display, color: colors.text },
+  spinBadge: { position: "absolute", top: 3, left: 3, opacity: 0.75 },
   chainRing: {
     position: "absolute",
     top: 4,

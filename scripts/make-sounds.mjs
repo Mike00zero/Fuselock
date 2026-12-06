@@ -157,6 +157,27 @@ sounds.unlock = () => {
   return finish(b, 0.5);
 };
 
+/** Cracking ice: a sharp crunch of bright noise with glassy tinkles. */
+sounds.crack = () => {
+  const b = buffer(0.32);
+  whoosh(b, { dur: 0.07, cut0: 9000, cut1: 3000, gain: 0.5, seed: 17, shape: 'decay' });
+  whoosh(b, { start: 0.03, dur: 0.05, cut0: 7000, cut1: 2500, gain: 0.35, seed: 19, shape: 'decay' });
+  [31, 36, 34].forEach((semi, i) =>
+    tone(b, { start: 0.02 + i * 0.05, dur: 0.22, f0: note(semi), gain: 0.16, decay: 22, harmonics: BELL }),
+  );
+  return finish(b, 0.55);
+};
+
+/** Spinners turning: a soft, quick ratchet. */
+sounds.spin = () => {
+  const b = buffer(0.14);
+  [0, 0.035, 0.07].forEach((start, i) =>
+    tone(b, { start, dur: 0.03, f0: 2200 + i * 250, gain: 0.22, decay: 90, harmonics: [1, 0.4] }),
+  );
+  whoosh(b, { dur: 0.12, cut0: 1800, cut1: 3200, gain: 0.12, seed: 23 });
+  return finish(b, 0.3);
+};
+
 /** Fuse about to burn: a tense little tick. */
 sounds.tick = () => {
   const b = buffer(0.09);

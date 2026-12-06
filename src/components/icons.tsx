@@ -100,6 +100,16 @@ export function RestartIcon(p: IconProps) {
   );
 }
 
+/** Clockwise turn arrow, the badge on spinner tiles. */
+export function SpinIcon(p: IconProps) {
+  return (
+    <Svg {...base(p)}>
+      <Path d="M20 12a8 8 0 1 1-2.3-5.7" />
+      <Path d="M20 4v5h-5" />
+    </Svg>
+  );
+}
+
 export function LockIcon(p: IconProps) {
   return (
     <Svg {...base(p)}>

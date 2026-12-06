@@ -14,6 +14,8 @@ export const colors = {
   sun: '#FFC845',
   mint: '#3FD8A6',
   sky: '#69B4FF',
+  /** Spinner tiles: their own color, since their direction keeps changing. */
+  spin: '#B9A4FF',
   scrim: 'rgba(10, 13, 28, 0.86)',
 } as const;
 

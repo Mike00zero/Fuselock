@@ -8,6 +8,7 @@ import {
   clearedByColor,
   findHint,
   fuseMovesLeft,
+  hasMove,
   isLocked,
   MAX_MISTAKES,
   membersOf,
@@ -26,12 +27,14 @@ export const MERGE_MS = 170;
 
 /** One move, so Undo can put it back exactly. */
 type Move = {
+  /** The board before the move (spinner directions and ice included). */
+  before: Tile[];
   /** Tiles that left the board (or, for a merge, the tile that slid in), plus chain tiles. */
   removed: Tile[];
-  /** For a merge: the tile it merged into, before and after. */
-  merge?: { before: Tile; after: Tile };
+  /** True for a merge: the first removed tile slid into a block rather than leaving. */
+  merged: boolean;
   points: number;
-  /** Moves this tap used: 1 to clear a tile, 0 to merge. */
+  /** Moves this tap used: 1 to clear a tile or crack ice, 0 to merge. */
   cost: 0 | 1;
 };
 
@@ -41,8 +44,11 @@ export type LastMove = { kind: 'merge'; size: number } | { kind: 'clear'; size: 
 /** What one continue (after watching an ad, or free with Pro) gives back. */
 export const CONTINUE_BONUS = { mistakes: 1, fuseMoves: 3, moves: 5 } as const;
 
-/** `stuck`: the board can no longer be cleared in the moves left (usually a merge was lost). */
-export type FailReason = 'mistakes' | 'fuse' | 'moves' | 'stuck';
+/**
+ * `stuck`: the board can no longer be cleared in the moves left (usually a merge was lost).
+ * `jammed`: no tile can move at all (spinners pointing into each other).
+ */
+export type FailReason = 'mistakes' | 'fuse' | 'moves' | 'stuck' | 'jammed';
 
 function haptic(kind: 'tap' | 'chain' | 'blocked' | 'win' | 'fail') {
   if (Platform.OS === 'web') return;
@@ -163,6 +169,8 @@ export function useGame(level: Level) {
         lose('fuse');
       } else if (state.moves >= limits.current.moveLimit) {
         lose('moves');
+      } else if (!hasMove(level.size, level.tiles, state.remaining)) {
+        lose('jammed');
       } else if (state.moves + minTapsLeft(level.size, state.remaining) > limits.current.moveLimit) {
         lose('stuck');
       } else if (
@@ -171,7 +179,7 @@ export function useGame(level: Level) {
         playSound('tick'); // a fuse is about to burn
       }
     },
-    [level.size, lose],
+    [level.size, level.tiles, lose],
   );
 
   const tap = useCallback(
@@ -197,10 +205,13 @@ export function useGame(level: Level) {
 
       // A clear takes the tile off the board and uses a move. A merge slides it into the
       // tile ahead, which becomes one bigger block, for free. Either can free a chain tile.
-      const { block, into, next, waves } = result;
+      // Cracking ice also uses a move but removes nothing. Every move turns the spinners.
+      const { block, next, waves } = result;
+      const cracked = result.kind === 'crack';
       const launched = waves.flat();
       const cost = block ? 0 : 1;
-      const points = (block ? 0 : pointsFor(current)) + launched.reduce((sum, t) => sum + pointsFor(t), 0);
+      const points =
+        (block || cracked ? 0 : pointsFor(current)) + launched.reduce((sum, t) => sum + pointsFor(t), 0);
       const delay = block ? MERGE_MS : 0;
       const after: Live = {
         ...now,
@@ -225,18 +236,23 @@ export function useGame(level: Level) {
       setRemaining(block ? [...next, current] : next);
       setHistory((h) => [
         ...h,
-        { removed: [current, ...launched], merge: block ? { before: into!, after: block } : undefined, points, cost },
+        { before: now.remaining, removed: cracked ? [] : [current, ...launched], merged: !!block, points, cost },
       ]);
       setMoves(after.moves);
       setScore(after.score);
       setHintId(null);
       setLastMove(
-        block
-          ? { kind: 'merge', size: block.merged!.length + 1 }
-          : { kind: 'clear', size: current.merged ? current.merged.length + 1 : 1, points, combo: 1 + launched.length },
+        cracked
+          ? null
+          : block
+            ? { kind: 'merge', size: block.merged!.length + 1 }
+            : { kind: 'clear', size: current.merged ? current.merged.length + 1 : 1, points, combo: 1 + launched.length },
       );
       if (after.remaining.length) haptic(block ? 'chain' : 'tap');
-      playSound(block ? mergeSound(block.merged!.length + 1) : current.merged ? 'blockClear' : 'slide');
+      playSound(
+        cracked ? 'crack' : block ? mergeSound(block.merged!.length + 1) : current.merged ? 'blockClear' : 'slide',
+      );
+      if (cost && next.some((t) => t.spin)) playSound('spin');
 
       if (!after.cascading) {
         finish(after);
@@ -275,27 +291,27 @@ export function useGame(level: Level) {
   /** Moves a continue adds: the usual bonus, or enough to make the board winnable again. */
   const continueMoves = Math.max(CONTINUE_BONUS.moves, moves + minTapsLeft(level.size, remaining) - moveLimit + 2);
 
-  const undo = useCallback(() => {
-    if (!canUndo) return;
+  /** Puts the board back to before the last move. The move count stays: undoing isn't free. */
+  const takeBack = useCallback(() => {
     const last = history[history.length - 1];
     const now = live.current;
-    const restore = (tiles: Tile[]) => [
-      ...tiles.map((t) => (last.merge && t.id === last.merge.after.id ? last.merge.before : t)),
-      ...last.removed,
-    ];
     live.current = {
       ...now,
-      remaining: restore(now.remaining),
+      remaining: last.before,
       movesMade: now.movesMade - last.cost,
       score: now.score - last.points,
     };
     setHistory((h) => h.slice(0, -1));
-    setRemaining(restore);
+    setRemaining(last.before);
     playSound('click');
     setScore(live.current.score);
     setHintId(null);
     setLastMove(null);
-  }, [canUndo, history]);
+  }, [history]);
+
+  const undo = useCallback(() => {
+    if (canUndo) takeBack();
+  }, [canUndo, takeBack]);
 
   /** One second chance per attempt: more mistakes, more fuse time, or more moves. */
   const continueAfterFail = useCallback(() => {
@@ -306,6 +322,9 @@ export function useGame(level: Level) {
     } else if (failed === 'fuse') {
       limits.current.fuseBonus += CONTINUE_BONUS.fuseMoves;
       setFuseBonus(limits.current.fuseBonus);
+    } else if (failed === 'jammed') {
+      // More moves can't help a jam, so the continue takes back the move that caused it.
+      if (history.length) takeBack();
     } else {
       limits.current.moveLimit += continueMoves;
       setExtraMoves((x) => x + continueMoves);
@@ -313,7 +332,7 @@ export function useGame(level: Level) {
     live.current = { ...live.current, over: false };
     setContinued(true);
     setFailed(null);
-  }, [continued, continueMoves, failed]);
+  }, [continued, continueMoves, failed, history.length, takeBack]);
 
   /** Highlights a tile that can leave now. Call after the player earned the hint. */
   const revealHint = useCallback(() => {
@@ -326,7 +345,7 @@ export function useGame(level: Level) {
     const order = Array(level.size * level.size).fill(-1);
     // Only tiles that left the board; a merged tile is placed when its block leaves.
     history
-      .flatMap((m) => (m.merge ? m.removed.slice(1) : m.removed))
+      .flatMap((m) => (m.merged ? m.removed.slice(1) : m.removed))
       .flatMap(membersOf)
       .forEach((t, i) => {
         order[t.row * level.size + t.col] = i;

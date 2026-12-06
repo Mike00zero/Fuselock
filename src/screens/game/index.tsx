@@ -12,6 +12,8 @@ import {
   dateKey,
   FUSE_START_LEVEL,
   fuseMovesLeft,
+  ICE_START_LEVEL,
+  SPIN_START_LEVEL,
   LOCK_START_LEVEL,
   MAX_MISTAKES,
   clearedByColor,
@@ -29,7 +31,15 @@ import { colors, colorTilesLeft, fonts, radius } from '@/theme';
 import { plural } from '@/utils/plural';
 
 type Props =
-  { mode: 'level'; levelNumber: number; level: Level; chapterName: string } | { mode: 'daily'; level: Level };
+  | {
+      mode: 'level';
+      levelNumber: number;
+      level: Level;
+      chapterName: string;
+      /** Dev-only test play: nothing is saved (no stars, scores or unlocks) and no ads. */
+      testMode?: boolean;
+    }
+  | { mode: 'daily'; level: Level };
 
 export function GameScreen(props: Props) {
   const { level } = props;
@@ -82,6 +92,7 @@ export function GameScreen(props: Props) {
     if (!game.won || recorded.current) return;
     recorded.current = true;
     if (props.mode === 'level') {
+      if (props.testMode) return;
       completeLevel(props.levelNumber, starsFor(game.mistakes), game.score);
       maybeShowInterstitial(props.levelNumber, progress.isPro);
     } else {
@@ -243,7 +254,7 @@ export function GameScreen(props: Props) {
             <Button
               tone="mint"
               style={{ alignSelf: 'stretch' }}
-              onPress={() => router.replace(`/level/${props.levelNumber + 1}`)}>
+              onPress={() => router.replace(`/level/${props.levelNumber + 1}${props.testMode ? '?test=1' : ''}`)}>
               <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: colors.ink }}>Next level</Txt>
             </Button>
             {stars < 3 && (
@@ -305,6 +316,11 @@ const FAIL_COPY: Record<FailReason, { title: string; body: string; continue: str
     body: 'There’s no way to clear the board in the moves left. A tile you cleared was needed for a merge.',
     continue: 'Keep going (+{n} moves)',
   },
+  jammed: {
+    title: 'Jammed!',
+    body: 'No tile can move: the spinners left are pointing into other tiles, so they’ll never turn again.',
+    continue: 'Take back your last move',
+  },
 };
 
 function introFor(levelNumber: number | null) {
@@ -316,6 +332,10 @@ function introFor(levelNumber: number | null) {
   if (levelNumber === LOCK_START_LEVEL)
     return 'New: a locked tile opens once you clear the number shown of other tiles in its color.';
   if (levelNumber === FUSE_START_LEVEL) return 'New: clear fuse tiles before their countdown reaches 0.';
+  if (levelNumber === ICE_START_LEVEL)
+    return 'New: iced tiles. Your first tap cracks the ice and uses a move, then it slides like any tile.';
+  if (levelNumber === SPIN_START_LEVEL)
+    return 'New: purple spinners turn a quarter turn after every move. Tap one when it points at a clear path.';
   return 'Tap an arrow to slide it off the board.';
 }
 
