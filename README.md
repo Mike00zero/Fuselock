@@ -23,7 +23,7 @@ Everything runs in Expo Go today. Ads and purchases are stubs (see below).
 | `src/game/engine.ts` | Pure puzzle logic: board rules, the backwards level generator, hints, daily seed, stars. No React. |
 | `src/game/engine.test.ts` | Checks 300 generated levels are solvable, levels are deterministic, the daily seed is stable. |
 | `src/game/use-game.ts` | One play-through: taps, undo, restart, hints, haptics. |
-| `src/game/chapters.ts` | 30 levels per chapter; placeholder chapter names. |
+| `src/game/chapters.ts` | 30 levels per chapter and their names. |
 | `src/store/progress.tsx` | Saved progress (AsyncStorage): unlocked level, stars, Daily streak, Pro, free hints. |
 | `src/monetization.ts` | The only place ads and purchases happen. Currently stubs. |
 | `src/components/board.tsx` | The grid, slide-off animations, blocked shake, hint glow. |

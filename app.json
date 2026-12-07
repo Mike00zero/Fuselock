@@ -7,7 +7,13 @@
     "icon": "./assets/images/icon.png",
     "scheme": "fuselock",
     "userInterfaceStyle": "dark",
-    "ios": {},
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.fuselock.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#12172E",
@@ -15,7 +21,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.fuselock.app",
+      "permissions": [
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "web": {
       "output": "server",
@@ -38,12 +48,25 @@
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "backgroundColor": "#12172E"
+    "backgroundColor": "#12172E",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "898f6a37-e55f-4da7-aee3-b24f04453c58"
+      }
+    },
+    "owner": "mpisanchik",
+    "updates": {
+      "url": "https://u.expo.dev/898f6a37-e55f-4da7-aee3-b24f04453c58"
+    }
   }
 }
