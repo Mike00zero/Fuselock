@@ -50,7 +50,8 @@ Levels are generated, not hand-made. `generateLevel` builds a board backwards: i
 - **Moves:** merges are free. Only clearing a tile (or block) uses a move, so a block of N tiles costs 1 move instead of N. This is what makes the move limit bite: the order you clear tiles in matters, because clearing a tile too early can throw away a merge that needed it.
 - **Locks:** tiles inside a block count toward a lock only when the block leaves the board.
 - **Safety:** merging can never get a level stuck. The tapped tile was waiting on the tile ahead anyway, so merging is the same as removing it right after that tile, except its cell frees up sooner. A random-play test with merges mixed in checks 300 levels plus 120 Daily Fuses.
-- **Score:** a tile is worth 10 points, and a block of N tiles is worth N × N × 10 (×2 = 40, ×3 = 90). Chain tiles score too. Undo takes the points back. The best score for each level is saved (`bestScores`), and the Daily Fuse result and share text include the score. Stars still come from mistakes.
+- **Score:** a tile is worth 10 points, and a block of N tiles is worth N × N × 10 (×2 = 40, ×3 = 90). Chain tiles score too. Undo takes the points back. The best score for each level is saved (`bestScores`), and the Daily Fuse result and share text include the score.
+- **Stars:** each level has three goals, and each one met earns a star (clearing the board always earns at least 1): no mistakes, no more moves than par, and at least the target score. Par (`level.par`) and the target (`level.targetScore`) are the moves and points of the careful play-through (`playRoute`), which wins with no mistakes, so 3 stars is always possible. A test plays every level's `plan` to check it. The level-complete card lists the three goals and how the player did. Rules are in `starGoals` and `starsFor`.
 - The level 4 intro tip explains merging (`MERGE_START_LEVEL`). Merges can happen on any level.
 
 ## Ways to lose

@@ -31,6 +31,7 @@ import {
   mergeTarget,
   minTapsLeft,
   pointsFor,
+  starGoals,
   starsFor,
   weightOf,
   type Tile,
@@ -81,10 +82,33 @@ test('hint returns a tile that can actually leave or merge', () => {
   assert.ok(hint && applyTap(level.size, level.tiles, level.tiles, hint));
 });
 
-test('stars', () => {
-  assert.equal(starsFor(0), 3);
-  assert.equal(starsFor(2), 2);
-  assert.equal(starsFor(5), 1);
+test('stars: one per goal met, at least 1', () => {
+  const level = generateLevel(levelSeed(40), difficultyFor(40));
+  const perfect = { mistakes: 0, moves: level.par, score: level.targetScore };
+  assert.equal(starsFor(starGoals(level, perfect)), 3);
+  assert.equal(starsFor(starGoals(level, { ...perfect, mistakes: 1 })), 2);
+  assert.equal(starsFor(starGoals(level, { ...perfect, moves: level.par + 1 })), 2);
+  assert.equal(starsFor(starGoals(level, { ...perfect, score: level.targetScore - 10 })), 2);
+  assert.equal(starsFor(starGoals(level, { mistakes: 3, moves: level.par + 1, score: 0 })), 1);
+});
+
+test('three stars are always possible: following the plan meets par and the target score', () => {
+  for (let n = 1; n <= 200; n++) {
+    const level = generateLevel(levelSeed(n), difficultyFor(n));
+    let left = level.tiles;
+    let moves = 0;
+    let score = 0;
+    for (const id of level.plan) {
+      const tile = left.find((t) => t.id === id)!;
+      const r = applyTap(level.size, level.tiles, left, tile)!;
+      if (r.kind !== 'merge') moves++;
+      score += (r.kind === 'exit' ? pointsFor(tile) : 0) + r.waves.flat().reduce((s, t) => s + pointsFor(t), 0);
+      left = r.left;
+    }
+    assert.equal(left.length, 0, `level ${n} plan clears the board`);
+    assert.ok(moves <= level.par, `level ${n} plan is within par`);
+    assert.ok(score >= level.targetScore, `level ${n} plan reaches the target score`);
+  }
 });
 
 /** Plays a level the way a player would: tap a free non-chain tile, let chains resolve. */

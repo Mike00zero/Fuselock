@@ -94,6 +94,10 @@ export type Level = {
   plan: number[];
   /** Most moves allowed. Every tap that clears a tile is a move, even if undone; merges are free. */
   moveLimit: number;
+  /** Moves the careful play-through used. Finishing in this many or fewer earns a star. */
+  par: number;
+  /** Points the careful play-through scored. Reaching this many earns a star. */
+  targetScore: number;
 };
 
 export const DIRS: Dir[] = ['U', 'D', 'L', 'R'];
@@ -544,7 +548,15 @@ export function generateLevel(seed: number, difficulty: Difficulty): Level {
   // play-through merges a lot, so a player who clears tiles in a careless order (losing
   // merges) runs out of moves.
   const solution = tiles.map((t) => t.id).reverse();
-  return { size, tiles, solution, plan: route.plan, moveLimit: route.moves + moveAllowance };
+  return {
+    size,
+    tiles,
+    solution,
+    plan: route.plan,
+    moveLimit: route.moves + moveAllowance,
+    par: route.moves,
+    targetScore: route.score,
+  };
 }
 
 /** Every tile that must leave before `tile` can: the ones in its path, then theirs, and so on. */
@@ -581,12 +593,15 @@ export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
   let left = [...tiles];
   let moves = 0;
   let merges = 0;
+  let score = 0;
   const plan: number[] = [];
   const removedAt = new Map<number, number>();
   const pending = [...targets];
   const play = (tile: Tile) => {
     const result = applyTap(size, tiles, left, tile)!;
     plan.push(tile.id);
+    // Scored the same way as a real game (use-game.ts): the tile that leaves, plus any chain tiles it launches.
+    score += (result.kind === 'exit' ? pointsFor(tile) : 0) + result.waves.flat().reduce((n, t) => n + pointsFor(t), 0);
     if (result.kind === 'exit') {
       moves++;
       for (const m of membersOf(tile)) removedAt.set(m.id, moves);
@@ -618,7 +633,7 @@ export function playRoute(size: number, tiles: Tile[], targets: Tile[]) {
     }
     play(pool.find(keepsMerges) ?? pool[0]);
   }
-  return { plan, removedAt, moves, merges, cleared: left.length === 0 };
+  return { plan, removedAt, moves, merges, score, cleared: left.length === 0 };
 }
 
 /**
@@ -713,11 +728,25 @@ function shuffle<T>(items: T[], rand: () => number): T[] {
   return a;
 }
 
-/** Stars for a finished level: 3 with no mistakes, 2 with up to 2, else 1 (4 loses). */
-export function starsFor(mistakes: number): 1 | 2 | 3 {
-  if (mistakes === 0) return 3;
-  if (mistakes <= 2) return 2;
-  return 1;
+export type StarGoals = { noMistakes: boolean; parMoves: boolean; targetScore: boolean };
+
+/**
+ * The three goals of a finished level: no mistakes, no more moves than par, and at least the
+ * target score. Par and the target come from the careful play-through, which wins with no
+ * mistakes, so all three can always be met together.
+ */
+export function starGoals(level: Level, result: { mistakes: number; moves: number; score: number }): StarGoals {
+  return {
+    noMistakes: result.mistakes === 0,
+    parMoves: result.moves <= level.par,
+    targetScore: result.score >= level.targetScore,
+  };
+}
+
+/** Stars for a finished level: one per goal met, and at least 1 for clearing the board. */
+export function starsFor(goals: StarGoals): 1 | 2 | 3 {
+  const met = Number(goals.noMistakes) + Number(goals.parMoves) + Number(goals.targetScore);
+  return Math.max(1, met) as 1 | 2 | 3;
 }
 
 /** Seed for a numbered level on the path. Fixed so every player sees the same level 14. */

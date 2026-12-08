@@ -19,6 +19,7 @@ import {
   clearedByColor,
   lockRemaining,
   MERGE_START_LEVEL,
+  starGoals,
   starsFor,
   weightOf,
   type Level,
@@ -44,6 +45,10 @@ type Props =
 export function GameScreen(props: Props) {
   const { level } = props;
   const game = useGame(level);
+  const goals = starGoals(level, game);
+  const stars = starsFor(goals);
+  const levelGoal = (text: string, met: boolean, a11y: string) =>
+    props.mode === 'level' ? { text, met, a11y } : undefined;
   const { progress, completeLevel, completeDaily, spendFreeHint, freeHintsLeft, setSoundOn } = useProgress();
   const introTip = introFor(props.mode === 'level' ? props.levelNumber : null);
   const [tip, setTip] = useState(introTip);
@@ -93,7 +98,7 @@ export function GameScreen(props: Props) {
     recorded.current = true;
     if (props.mode === 'level') {
       if (props.testMode) return;
-      completeLevel(props.levelNumber, starsFor(game.mistakes), game.score);
+      completeLevel(props.levelNumber, stars, game.score);
       maybeShowInterstitial(props.levelNumber, progress.isPro);
     } else {
       completeDaily({
@@ -137,7 +142,6 @@ export function GameScreen(props: Props) {
   const title = props.mode === 'level' ? `Level ${props.levelNumber}` : 'Daily Fuse';
   const subtitle = props.mode === 'level' ? props.chapterName : 'Same board for everyone';
   const hintBadge = progress.isPro && freeHintsLeft > 0 ? String(freeHintsLeft) : 'AD';
-  const stars = starsFor(game.mistakes);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -164,13 +168,24 @@ export function GameScreen(props: Props) {
       </View>
 
       <View style={styles.stats}>
-        <Stat label="Score" value={game.score.toLocaleString()} />
+        {/* Levels show their three star goals under the stats; the Daily Fuse has no stars. */}
+        <Stat
+          label="Score"
+          value={game.score.toLocaleString()}
+          goal={levelGoal(level.targetScore.toLocaleString(), goals.targetScore, `Target ${level.targetScore} points`)}
+        />
         <Stat label="Tiles" value={String(game.remaining.reduce((n, t) => n + weightOf(t), 0))} />
-        <Stat label="Moves" value={`${game.moves}/${game.moveLimit}`} warn={game.moveLimit - game.moves <= 2} />
+        <Stat
+          label="Moves"
+          value={`${game.moves}/${game.moveLimit}`}
+          warn={game.moveLimit - game.moves <= 2}
+          goal={levelGoal(`par ${level.par}`, goals.parMoves, `Par ${level.par} moves`)}
+        />
         <Stat
           label="Mistakes"
           value={`${game.mistakes}/${game.mistakeCap}`}
           warn={game.mistakeCap - game.mistakes <= 1}
+          goal={levelGoal('none', goals.noMistakes, 'No mistakes')}
         />
       </View>
 
@@ -248,9 +263,16 @@ export function GameScreen(props: Props) {
                     : 'points'}
               </Txt>
             </View>
-            <Txt variant="caption" style={{ fontSize: 15 }}>
-              {plural(game.moves, 'move')} · {plural(game.mistakes, 'mistake')}
-            </Txt>
+            {/* One star per goal met, so the player can see what a replay needs. */}
+            <View style={{ alignSelf: 'stretch', gap: 8, marginBottom: 12 }}>
+              <Goal met={goals.noMistakes} label="No mistakes" detail={plural(game.mistakes, 'mistake')} />
+              <Goal met={goals.parMoves} label={`Par ${level.par} moves`} detail={plural(game.moves, 'move')} />
+              <Goal
+                met={goals.targetScore}
+                label={`${level.targetScore.toLocaleString()} points`}
+                detail={game.score.toLocaleString()}
+              />
+            </View>
             <Button
               tone="mint"
               style={{ alignSelf: 'stretch' }}
@@ -339,7 +361,21 @@ function introFor(levelNumber: number | null) {
   return 'Tap an arrow to slide it off the board.';
 }
 
-function Stat({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+/**
+ * A box in the stats row. `goal` is a star goal shown under the value: its star is gold while
+ * the player is meeting it (or, for the score, once they've reached it) and grey otherwise.
+ */
+function Stat({
+  label,
+  value,
+  warn,
+  goal,
+}: {
+  label: string;
+  value: string;
+  warn?: boolean;
+  goal?: { text: string; met: boolean; a11y: string };
+}) {
   return (
     <View style={styles.stat}>
       <Txt variant="caption" style={{ fontSize: 12 }}>
@@ -350,6 +386,31 @@ function Stat({ label, value, warn }: { label: string; value: string; warn?: boo
         adjustsFontSizeToFit
         style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: warn ? colors.coral : colors.text }}>
         {value}
+      </Txt>
+      {goal && (
+        <View style={styles.goal} accessibilityLabel={`${goal.a11y}: ${goal.met ? 'on track' : 'missed'}`}>
+          <StarIcon size={11} color={goal.met ? colors.sun : colors.muted} fill={goal.met ? colors.sun : 'none'} />
+          <Txt numberOfLines={1} adjustsFontSizeToFit style={[styles.goalText, goal.met && { color: colors.sun }]}>
+            {goal.text}
+          </Txt>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** One star goal on the level-complete card: a small star, the goal, and how the player did. */
+function Goal({ met, label, detail }: { met: boolean; label: string; detail: string }) {
+  return (
+    <View
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+      accessibilityLabel={`${label}: ${met ? 'done' : 'missed'}, ${detail}`}>
+      <StarIcon size={18} color={met ? colors.sun : colors.muted} fill={met ? colors.sun : 'none'} />
+      <Txt style={{ flex: 1, fontFamily: fonts.bodyMedium, fontSize: 15, color: met ? colors.text : colors.muted }}>
+        {label}
+      </Txt>
+      <Txt variant="caption" style={{ fontSize: 14 }}>
+        {detail}
       </Txt>
     </View>
   );
@@ -387,6 +448,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     gap: 2,
   },
+  goal: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  goalText: { flexShrink: 1, fontFamily: fonts.bodySemi, fontSize: 11, color: colors.muted },
   tip: { textAlign: 'center', fontSize: 14, minHeight: 20 },
   combo: { fontFamily: fonts.display, fontSize: 20, color: colors.sun },
   warn: { fontFamily: fonts.bodySemi, color: colors.coral },
@@ -415,9 +478,9 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   winCard: {
-    alignSelf: 'stretch',
-    maxWidth: 440,
-    marginHorizontal: 'auto',
+    // A set width, not auto side margins: those shrink the card to its content on iOS.
+    width: '100%',
+    maxWidth: 400,
     backgroundColor: colors.surface,
     borderRadius: radius.xl,
     paddingVertical: 32,
