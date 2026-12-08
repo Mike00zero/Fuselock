@@ -753,3 +753,29 @@ export function starsFor(goals: StarGoals): 1 | 2 | 3 {
 export function levelSeed(levelNumber: number): number {
   return (levelNumber * 2654435761) >>> 0;
 }
+
+/** The first Daily Fuse in the archive of past days (Pro). */
+export const ARCHIVE_START = '2026-11-01';
+
+/** The calendar day of a date key like "2026-11-28", at local midnight. */
+export function dateFromKey(key: string): Date {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** The Daily Fuse board for a date key. Everyone gets the same board that day. */
+export function dailyLevel(key: string): Level {
+  return generateLevel(dailySeed(dateFromKey(key)), DAILY_DIFFICULTY);
+}
+
+/** Every past day with a Daily Fuse, newest first: yesterday back to ARCHIVE_START. */
+export function pastDailyDates(today: Date): string[] {
+  const dates: string[] = [];
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const start = dateFromKey(ARCHIVE_START);
+  while (day >= start) {
+    dates.push(dateKey(day));
+    day.setDate(day.getDate() - 1);
+  }
+  return dates;
+}

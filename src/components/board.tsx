@@ -30,12 +30,13 @@ import { MERGE_MS } from "@/game/use-game";
 import {
   colors,
   colorTilesLeft,
-  dirColor,
   dirName,
   dirRotation,
   fonts,
   radius,
+  type TileTheme,
 } from "@/theme";
+import { useProgress } from "@/store/progress";
 import { plural } from "@/utils/plural";
 
 const GAP = 6;
@@ -79,6 +80,7 @@ export function Board({
   onTap,
 }: Props) {
   const { width } = useWindowDimensions();
+  const { theme } = useProgress();
   // Whole-pixel cells in explicit rows: a wrapping grid with fractional widths can push a
   // cell onto the next line on some screen widths, drawing tiles away from their real cell.
   const cell = Math.floor(
@@ -99,7 +101,7 @@ export function Board({
       : null;
 
   return (
-    <View style={styles.board}>
+    <View style={[styles.board, { backgroundColor: theme.board }]}>
       {rows.map((r) => (
         // The sliding tile is drawn above the cells it passes over.
         <View key={r} style={[styles.row, slider?.row === r && styles.above]}>
@@ -111,14 +113,15 @@ export function Board({
                 key={i}
                 style={[
                   styles.cell,
-                  { width: cell, height: cell },
+                  { width: cell, height: cell, backgroundColor: theme.cell },
                   slider && tile?.id === slider.id && styles.above,
                 ]}
               >
-                <View style={styles.dot} />
+                <View style={[styles.dot, { backgroundColor: theme.cellDot }]} />
                 {tile && (
                   <TileButton
                     tile={tile}
+                    theme={theme}
                     size={cell}
                     blocked={blockedId === tile.id}
                     hinted={hintId === tile.id}
@@ -143,6 +146,7 @@ export function Board({
 
 function TileButton({
   tile,
+  theme,
   size,
   blocked,
   hinted,
@@ -152,6 +156,7 @@ function TileButton({
   onPress,
 }: {
   tile: Tile;
+  theme: TileTheme;
   size: number;
   blocked: boolean;
   hinted: boolean;
@@ -240,7 +245,7 @@ function TileButton({
               : fuseLeft !== null
                 ? `Fuse. Clear it within ${plural(fuseLeft, "move")}`
                 : locksLeft > 0
-                  ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft)} to open it`
+                  ? `Locked. Clear ${colorTilesLeft(tile.lock!.dir, locksLeft, theme)} to open it`
                   : tile.chain
                     ? "Launches by itself once its path is clear"
                     : tile.spin
@@ -251,7 +256,7 @@ function TileButton({
           style={({ pressed }) => [
             styles.tile,
             {
-              backgroundColor: tile.spin ? colors.spin : dirColor[tile.dir],
+              backgroundColor: tile.spin ? theme.spin : theme.tiles[tile.dir],
               opacity: blocked ? 0.55 : 1,
             },
             hinted && styles.hinted,
@@ -339,7 +344,7 @@ function TileButton({
                     {
                       width: Math.round(size * 0.32),
                       height: Math.round(size * 0.32),
-                      backgroundColor: dirColor[tile.lock.dir],
+                      backgroundColor: theme.tiles[tile.lock.dir],
                     },
                   ]}
                 >

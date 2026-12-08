@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { dateKey } from '@/game/engine';
+import { themeFor, type TileTheme } from '@/theme';
 
 // Kept from the app's earlier name so saved progress isn't lost.
 const STORAGE_KEY = 'unjam.progress.v1';
@@ -30,7 +31,11 @@ export type Progress = {
   streak: number;
   lastDailyDate: string | null;
   daily: DailyResult | null;
+  /** Results of past Daily Fuses played later (Pro), by date. They never change the streak. */
+  pastDailies: Record<string, DailyResult>;
   isPro: boolean;
+  /** Chosen tile and board theme (see TILE_THEMES). */
+  tileTheme: string;
   /** Sound effects on or off. */
   soundOn: boolean;
   /** Pro's free hints left today, and the day they were counted for. */
@@ -45,7 +50,9 @@ const initial: Progress = {
   streak: 0,
   lastDailyDate: null,
   daily: null,
+  pastDailies: {},
   isPro: false,
+  tileTheme: 'classic',
   soundOn: true,
   freeHints: PRO_DAILY_HINTS,
   freeHintsDate: null,
@@ -56,6 +63,11 @@ type ProgressApi = {
   ready: boolean;
   completeLevel: (level: number, stars: number, score: number) => void;
   completeDaily: (result: DailyResult) => void;
+  /** Saves a past Daily Fuse result, keeping the best score if it was played before. */
+  completePastDaily: (result: DailyResult) => void;
+  setTileTheme: (id: string) => void;
+  /** The theme to draw with: the chosen one, or Classic if it needs Pro and Pro is gone. */
+  theme: TileTheme;
   setPro: (isPro: boolean) => void;
   setSoundOn: (on: boolean) => void;
   /** Uses one of Pro's free hints. Returns false when none are left. */
@@ -110,6 +122,14 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
           const continues = p.lastDailyDate === dateKey(yesterday);
           return { ...p, daily: result, lastDailyDate: result.date, streak: continues ? p.streak + 1 : 1 };
         }),
+      completePastDaily: (result) =>
+        update((p) => {
+          const before = p.pastDailies[result.date];
+          if (before && (before.score ?? 0) >= (result.score ?? 0)) return p;
+          return { ...p, pastDailies: { ...p.pastDailies, [result.date]: result } };
+        }),
+      setTileTheme: (tileTheme) => update((p) => ({ ...p, tileTheme })),
+      theme: themeFor(progress.tileTheme, progress.isPro),
       setPro: (isPro) => update((p) => ({ ...p, isPro })),
       setSoundOn: (soundOn) => update((p) => ({ ...p, soundOn })),
       spendFreeHint: () => {

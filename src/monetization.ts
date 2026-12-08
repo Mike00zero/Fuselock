@@ -1,49 +1,294 @@
 /**
- * Monetization seam. Everything ads and purchases go through these functions, so the
- * screens never import an SDK directly.
+ * Ads (Google AdMob) and the Pro purchase (RevenueCat + App Store) on phones. The browser uses
+ * monetization.web.ts. Screens only call these functions, never an SDK directly.
  *
- * These are stubs so the app runs in Expo Go today. To go live (needs a development build):
- *   Ads:       npx expo install react-native-google-mobile-ads
- *              → showRewardedAd: load a RewardedAd, resolve true on EARNED_REWARD.
- *              → maybeShowInterstitial: load/show an InterstitialAd.
- *   Purchases: npx expo install react-native-purchases   (RevenueCat)
- *              → purchasePro: Purchases.purchasePackage(<lifetime "pro" package>).
- *              → restorePurchases: Purchases.restorePurchases(), check the "pro" entitlement.
+ * Needs a development or store build: Expo Go has neither SDK, so there everything falls back
+ * to free rewards and (in development only) a free Pro unlock.
+ *
+ * Before release, fill in:
+ * - AD_UNITS: Fuselock's rewarded and interstitial ad unit IDs from AdMob. Until then test ads show.
+ * - The AdMob app IDs in app.json (the react-native-google-mobile-ads plugin).
+ * - REVENUECAT_IOS_KEY: the public iOS key of the Fuselock project in RevenueCat. Until then Pro
+ *   can't be bought (development builds unlock it for free instead).
+ *
+ * RevenueCat setup: product `fuselock.pro` (non-consumable) in the Lifetime package of the
+ * current offering, granting the `fuselock_pro` entitlement.
  */
+import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { Platform } from 'react-native';
 
+export type PurchaseResult = { ok: true } | { ok: false; reason: string; cancelled?: boolean };
+
+/** Shown until the App Store's localized price loads. */
 export const PRO_PRICE_LABEL = '$4.99';
 
-/** Interstitial rules from the plan: none before level 10, at most one every 3 levels. */
+/** Interstitial rules: none before level 10, at most one every 3 levels. */
 export const INTERSTITIAL_MIN_LEVEL = 10;
 export const INTERSTITIAL_EVERY = 3;
 
-/** Shows a rewarded ad. Resolves true only if the player earned the reward. */
-export async function showRewardedAd(): Promise<boolean> {
-  // TODO: replace with a real rewarded ad.
-  await delay(600);
-  return true;
+/** Fuselock's ad units from AdMob (ca-app-pub-…/…). Empty means Google's test ads. */
+const AD_UNITS = {
+  ios: { rewarded: '', interstitial: '' },
+  android: { rewarded: '', interstitial: '' },
+};
+
+/** RevenueCat's public iOS key (appl_…). Public by design: safe to ship inside the app. */
+const REVENUECAT_IOS_KEY = '';
+const ENTITLEMENT = 'fuselock_pro';
+
+/** How long a player waits for a rewarded ad that isn't loaded yet before getting the reward anyway. */
+const AD_WAIT_MS = 6000;
+
+const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+/** The ads SDK is in this build (not Expo Go). */
+const ADS_AVAILABLE = !isExpoGo && (Platform.OS === 'ios' || Platform.OS === 'android');
+/** A real store is available (Apple only for now). */
+const STORE_AVAILABLE = Platform.OS === 'ios' && !isExpoGo && REVENUECAT_IOS_KEY !== '';
+
+// The SDKs are loaded lazily so Expo Go, which lacks their native code, never touches them.
+type AdsModule = typeof import('react-native-google-mobile-ads');
+type PurchasesModule = typeof import('react-native-purchases');
+/* eslint-disable @typescript-eslint/no-require-imports -- lazy on purpose, see above */
+const adsSdk = (): AdsModule => require('react-native-google-mobile-ads');
+const purchasesSdk = (): PurchasesModule => require('react-native-purchases');
+/* eslint-enable @typescript-eslint/no-require-imports */
+
+// ---------------------------------------------------------------------------------------------
+// Ads
+
+type FullscreenAd = {
+  load(): void;
+  show(): Promise<void>;
+  loaded: boolean;
+  destroy?(): void;
+  addAdEventListener(type: string, listener: (payload?: unknown) => void): () => void;
+};
+
+let adsStarted: Promise<boolean> | null = null;
+let rewarded: FullscreenAd | null = null;
+let interstitial: FullscreenAd | null = null;
+
+function unitId(kind: 'rewarded' | 'interstitial'): string {
+  const { TestIds } = adsSdk();
+  const own = Platform.OS === 'ios' ? AD_UNITS.ios[kind] : AD_UNITS.android[kind];
+  if (__DEV__ || !own) return kind === 'rewarded' ? TestIds.REWARDED : TestIds.INTERSTITIAL;
+  return own;
 }
 
-/** Call after a level is finished. Never call during the Daily Fuse. */
+/**
+ * Starts ads once per launch: asks for consent where the law requires it (Google's form, shown
+ * only in the EEA/UK and similar), then Apple's tracking prompt, then the SDK, then preloads one
+ * rewarded and one interstitial ad. Resolves false when ads can't be shown on this device.
+ */
+function startAds(): Promise<boolean> {
+  if (!ADS_AVAILABLE) return Promise.resolve(false);
+  adsStarted ??= (async () => {
+    try {
+      const { default: mobileAds, AdsConsent } = adsSdk();
+      // A failed consent check still lets ads run on the last known consent, as Google advises.
+      await AdsConsent.gatherConsent().catch(() => {});
+      const { canRequestAds } = await AdsConsent.getConsentInfo();
+      if (!canRequestAds) return false;
+      if (Platform.OS === 'ios') {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy, like the SDKs
+        const tracking = require('expo-tracking-transparency') as typeof import('expo-tracking-transparency');
+        await tracking.requestTrackingPermissionsAsync().catch(() => {});
+      }
+      await mobileAds().initialize();
+      loadRewarded();
+      loadInterstitial();
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return adsStarted;
+}
+
+function loadRewarded() {
+  const { RewardedAd } = adsSdk();
+  rewarded?.destroy?.();
+  rewarded = RewardedAd.createForAdRequest(unitId('rewarded')) as unknown as FullscreenAd;
+  rewarded.load();
+}
+
+function loadInterstitial() {
+  const { InterstitialAd } = adsSdk();
+  interstitial?.destroy?.();
+  interstitial = InterstitialAd.createForAdRequest(unitId('interstitial')) as unknown as FullscreenAd;
+  interstitial.load();
+}
+
+/** Waits up to `ms` for an ad to finish loading. */
+async function waitLoaded(ad: FullscreenAd | null, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (ad && !ad.loaded && Date.now() < end) await delay(200);
+  return !!ad?.loaded;
+}
+
+/** Shows a fullscreen ad and resolves when it closes. `earned` is whether a reward was granted. */
+function showAndWait(ad: FullscreenAd): Promise<{ earned: boolean; shown: boolean }> {
+  const { AdEventType, RewardedAdEventType } = adsSdk();
+  return new Promise((resolve) => {
+    let earned = false;
+    const offs = [
+      ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => (earned = true)),
+      ad.addAdEventListener(AdEventType.CLOSED, () => done(true)),
+      ad.addAdEventListener(AdEventType.ERROR, () => done(false)),
+    ];
+    function done(shown: boolean) {
+      offs.forEach((off) => off());
+      resolve({ earned, shown });
+    }
+    ad.show().catch(() => done(false));
+  });
+}
+
+/**
+ * Shows a rewarded ad. Resolves true if the player earned the reward. If no ad can be shown
+ * (no consent, no connection, nothing to fill), the player gets the reward anyway rather than
+ * being stuck.
+ */
+export async function showRewardedAd(): Promise<boolean> {
+  if (!(await startAds())) return true;
+  if (!(await waitLoaded(rewarded, AD_WAIT_MS))) {
+    loadRewarded();
+    return true;
+  }
+  const { earned, shown } = await showAndWait(rewarded!);
+  loadRewarded(); // ready for next time
+  return shown ? earned : true;
+}
+
+/** Call when the player leaves a finished level. Never during the Daily Fuse. */
 export async function maybeShowInterstitial(levelNumber: number, isPro: boolean): Promise<void> {
   if (isPro) return;
   if (levelNumber < INTERSTITIAL_MIN_LEVEL) return;
   if (levelNumber % INTERSTITIAL_EVERY !== 0) return;
-  // TODO: show a real interstitial here.
+  if (!(await startAds()) || !interstitial?.loaded) return; // never make the player wait for one
+  await showAndWait(interstitial);
+  loadInterstitial();
 }
 
-/** Buys the one-time Pro unlock. Resolves true on success. */
-export async function purchasePro(): Promise<boolean> {
-  // TODO: replace with RevenueCat. The stub "succeeds" so you can test Pro in development.
-  await delay(600);
-  return true;
+// ---------------------------------------------------------------------------------------------
+// Pro purchase
+
+let configured = false;
+function store() {
+  if (!STORE_AVAILABLE) return null;
+  const { default: Purchases, LOG_LEVEL } = purchasesSdk();
+  if (!configured) {
+    if (__DEV__) {
+      // RevenueCat reports sandbox hiccups as console errors, which Expo shows as a red screen.
+      // Log them as warnings instead; each failure is already handled below.
+      Purchases.setLogHandler((level, message) => {
+        if (level === LOG_LEVEL.ERROR || level === LOG_LEVEL.WARN) console.warn(`[RevenueCat] ${message}`);
+      });
+    }
+    Purchases.configure({ apiKey: REVENUECAT_IOS_KEY });
+    configured = true;
+  }
+  return Purchases;
 }
 
-/** Restores Pro for players who reinstall or switch devices. */
-export async function restorePurchases(): Promise<boolean> {
-  // TODO: replace with RevenueCat.
-  await delay(400);
-  return false;
+/**
+ * A plain-language reason for a RevenueCat error, ending in its code for support emails.
+ * Codes: https://www.revenuecat.com/docs/test-and-launch/errors
+ */
+function explain(e: unknown, fallback: string): string {
+  const code = String((e as { code?: string | number } | null)?.code ?? '');
+  const tag = code ? ` (code ${code})` : '';
+  switch (code) {
+    case '3':
+      return `Purchases are turned off on this device. Check Settings → Screen Time → Content & Privacy Restrictions.${tag}`;
+    case '5':
+    case '23':
+      return `Pro isn't available from the App Store right now. Please try again later.${tag}`;
+    case '6':
+      return `This Apple Account already owns Pro. Tap Restore purchase to unlock it.${tag}`;
+    case '10':
+    case '35':
+      return `Couldn't reach the App Store. Check your connection and try again.${tag}`;
+    case '20':
+      return `Your purchase is waiting for approval. Pro unlocks as soon as it's approved.${tag}`;
+    case '2':
+    case '32':
+      return `The App Store had a problem. Please try again in a moment.${tag}`;
+    default:
+      return `${fallback}${tag}`;
+  }
+}
+
+type CustomerInfo = import('react-native-purchases').CustomerInfo;
+const ownsPro = (info: CustomerInfo) => typeof info.entitlements.active[ENTITLEMENT] !== 'undefined';
+
+async function proPackage() {
+  const p = store();
+  if (!p) return null;
+  const current = (await p.getOfferings()).current;
+  if (!current) return null;
+  const { PACKAGE_TYPE } = purchasesSdk();
+  return current.lifetime ?? current.availablePackages.find((pkg) => pkg.packageType === PACKAGE_TYPE.LIFETIME) ?? null;
+}
+
+/** Starts ads and the store once at launch. */
+export async function startMonetization(): Promise<void> {
+  store();
+  await startAds();
+}
+
+/** The App Store's localized price for Pro, e.g. "$4.99", or null if unknown. */
+export async function getProPrice(): Promise<string | null> {
+  try {
+    return (await proPackage())?.product.priceString ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this Apple account owns Pro, checked quietly at launch. Null when the store can't say. */
+export async function checkProOwned(): Promise<boolean | null> {
+  const p = store();
+  if (!p) return null;
+  try {
+    return ownsPro(await p.getCustomerInfo());
+  } catch {
+    return null;
+  }
+}
+
+/** Buys the one-time Pro unlock. */
+export async function purchasePro(): Promise<PurchaseResult> {
+  const p = store();
+  if (!p) {
+    // No store in this build. Development builds unlock Pro for free so the paywall can be tried.
+    if (__DEV__) return { ok: true };
+    return { ok: false, reason: 'Purchases aren’t available on this device yet.' };
+  }
+  try {
+    const pkg = await proPackage();
+    if (!pkg) return { ok: false, reason: 'Couldn’t load Pro from the App Store. Check your connection and try again.' };
+    const { customerInfo } = await p.purchasePackage(pkg);
+    return ownsPro(customerInfo)
+      ? { ok: true }
+      : { ok: false, reason: 'The purchase didn’t go through. You haven’t been charged.' };
+  } catch (e) {
+    if ((e as { userCancelled?: boolean | null }).userCancelled) return { ok: false, reason: '', cancelled: true };
+    return { ok: false, reason: explain(e, 'The purchase didn’t go through. Please try again.') };
+  }
+}
+
+/** Restores Pro for players who reinstall or switch devices. Only from a button tap. */
+export async function restorePurchases(): Promise<PurchaseResult> {
+  const p = store();
+  if (!p) return { ok: false, reason: 'We couldn’t find a Pro purchase on this account.' };
+  try {
+    return ownsPro(await p.restorePurchases())
+      ? { ok: true }
+      : { ok: false, reason: 'We couldn’t find a Pro purchase for this Apple Account.' };
+  } catch (e) {
+    return { ok: false, reason: explain(e, 'Couldn’t reach the App Store. Check your connection and try again.') };
+  }
 }
 
 function delay(ms: number) {

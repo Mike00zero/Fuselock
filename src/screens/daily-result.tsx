@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Share, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,6 +8,7 @@ import { Button, IconButton, Txt } from '@/components/ui';
 import { useCountdown } from '@/screens/home';
 import { displayStreak, useProgress, type DailyResult } from '@/store/progress';
 import { colors, fonts, radius } from '@/theme';
+import { formatDayKey } from '@/utils/dates';
 import { plural } from '@/utils/plural';
 
 /** Light → dark by when a cell was cleared; grey for cells that were empty. */
@@ -18,7 +19,8 @@ function bucket(order: number, total: number) {
   return Math.min(SHADES.length - 1, Math.floor((order / Math.max(1, total)) * SHADES.length));
 }
 
-function shareText(r: DailyResult, streak: number) {
+/** `streak` is left out for past days, which don't count toward it. */
+function shareText(r: DailyResult, streak: number | null) {
   const total = r.clearOrder.filter((o) => o >= 0).length;
   const rows: string[] = [];
   for (let row = 0; row < r.size; row++) {
@@ -31,7 +33,7 @@ function shareText(r: DailyResult, streak: number) {
   }
   return [
     `Fuselock Daily · ${r.date}`,
-    `${r.score !== undefined ? `${r.score.toLocaleString()} pts · ` : ''}${formatTime(r.seconds)} · ${r.moves} moves · ${plural(r.mistakes, 'mistake')} · ${streak} day streak`,
+    `${r.score !== undefined ? `${r.score.toLocaleString()} pts · ` : ''}${formatTime(r.seconds)} · ${r.moves} moves · ${plural(r.mistakes, 'mistake')}${streak === null ? '' : ` · ${streak} day streak`}`,
     ...rows,
   ].join('\n');
 }
@@ -43,15 +45,20 @@ function formatTime(s: number) {
 export function DailyResultScreen() {
   const { progress } = useProgress();
   const countdown = useCountdown();
-  const result = progress.daily;
+  // With a date, this is a past day from the archive (Pro) instead of today's Fuse.
+  const { date } = useLocalSearchParams<{ date?: string }>();
+  const past = !!date;
+  const result = past ? (progress.pastDailies[date] ?? null) : progress.daily;
   const streak = displayStreak(progress);
 
   if (!result) {
     return (
       <SafeAreaView style={[styles.screen, { justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 }]}>
-        <Txt variant="title">No Daily Fuse played yet</Txt>
-        <Button style={{ marginTop: 20, alignSelf: 'stretch' }} onPress={() => router.replace('/daily')}>
-          <Txt style={styles.primaryText}>Play today’s Daily Fuse</Txt>
+        <Txt variant="title">{past ? 'Not played yet' : 'No Daily Fuse played yet'}</Txt>
+        <Button
+          style={{ marginTop: 20, alignSelf: 'stretch' }}
+          onPress={() => router.replace(past ? `/past-daily/${date}` : '/daily')}>
+          <Txt style={styles.primaryText}>{past ? 'Play this day' : 'Play today’s Daily Fuse'}</Txt>
         </Button>
       </SafeAreaView>
     );
@@ -64,10 +71,10 @@ export function DailyResultScreen() {
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
-          <IconButton label="Close" onPress={() => router.dismissTo('/')}>
+          <IconButton label="Close" onPress={() => router.dismissTo(past ? '/daily-archive' : '/')}>
             <CloseIcon size={20} color={colors.text} />
           </IconButton>
-          <Txt variant="label">Daily Fuse · {result.date}</Txt>
+          <Txt variant="label">{past ? `Past Fuse · ${formatDayKey(result.date)}` : `Daily Fuse · ${result.date}`}</Txt>
           <View style={{ width: 44 }} />
         </View>
 
@@ -77,7 +84,7 @@ export function DailyResultScreen() {
           </Txt>
           {/* TODO: show a real percentile once results are sent to a backend. */}
           <Txt variant="caption" style={{ fontSize: 15 }}>
-            Come back tomorrow to keep your streak.
+            {past ? 'Past days don’t change your streak.' : 'Come back tomorrow to keep your streak.'}
           </Txt>
         </View>
 
@@ -111,16 +118,24 @@ export function DailyResultScreen() {
 
         <View style={{ marginTop: 'auto', gap: 10, paddingBottom: 12 }}>
           <Button
-            onPress={() => Share.share({ message: shareText(result, streak) })}
+            onPress={() => Share.share({ message: shareText(result, past ? null : streak) })}
             style={{ flexDirection: 'row', gap: 10 }}>
             <ShareIcon color={colors.ink} />
             <Txt style={styles.primaryText}>Share result</Txt>
           </Button>
-          {!progress.isPro && (
-            <Button tone="surface" style={{ minHeight: 52 }} onPress={() => router.push('/pro')}>
-              <Txt style={{ fontFamily: fonts.bodyMedium }}>Play past Daily Fuses with Pro</Txt>
+          {past && progress.isPro && (
+            <Button tone="surface" style={{ minHeight: 52 }} onPress={() => router.replace(`/past-daily/${result.date}`)}>
+              <Txt style={{ fontFamily: fonts.bodyMedium }}>Play this day again</Txt>
             </Button>
           )}
+          <Button
+            tone="surface"
+            style={{ minHeight: 52 }}
+            onPress={() => (past ? router.dismissTo('/daily-archive') : router.push(progress.isPro ? '/daily-archive' : '/pro'))}>
+            <Txt style={{ fontFamily: fonts.bodyMedium }}>
+              {progress.isPro ? 'Past Daily Fuses' : 'Play past Daily Fuses with Pro'}
+            </Txt>
+          </Button>
         </View>
       </ScrollView>
     </SafeAreaView>

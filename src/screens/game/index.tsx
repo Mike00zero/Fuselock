@@ -29,6 +29,7 @@ import { maybeShowInterstitial, showRewardedAd } from '@/monetization';
 import { playSound, setSoundEnabled } from '@/sound';
 import { useProgress } from '@/store/progress';
 import { colors, colorTilesLeft, fonts, radius } from '@/theme';
+import { formatDayKey } from '@/utils/dates';
 import { plural } from '@/utils/plural';
 
 type Props =
@@ -40,7 +41,12 @@ type Props =
       /** Dev-only test play: nothing is saved (no stars, scores or unlocks) and no ads. */
       testMode?: boolean;
     }
-  | { mode: 'daily'; level: Level };
+  | {
+      mode: 'daily';
+      level: Level;
+      /** A past day's Daily Fuse from the archive (Pro). Unset for today's. */
+      date?: string;
+    };
 
 export function GameScreen(props: Props) {
   const { level } = props;
@@ -49,7 +55,8 @@ export function GameScreen(props: Props) {
   const stars = starsFor(goals);
   const levelGoal = (text: string, met: boolean, a11y: string) =>
     props.mode === 'level' ? { text, met, a11y } : undefined;
-  const { progress, completeLevel, completeDaily, spendFreeHint, freeHintsLeft, setSoundOn } = useProgress();
+  const { progress, theme, completeLevel, completeDaily, completePastDaily, spendFreeHint, freeHintsLeft, setSoundOn } =
+    useProgress();
   const introTip = introFor(props.mode === 'level' ? props.levelNumber : null);
   const [tip, setTip] = useState(introTip);
   const [loadingHint, setLoadingHint] = useState(false);
@@ -99,18 +106,24 @@ export function GameScreen(props: Props) {
     if (props.mode === 'level') {
       if (props.testMode) return;
       completeLevel(props.levelNumber, stars, game.score);
-      maybeShowInterstitial(props.levelNumber, progress.isPro);
     } else {
-      completeDaily({
-        date: dateKey(new Date()),
+      const result = {
+        date: props.date ?? dateKey(new Date()),
         moves: game.moves,
         mistakes: game.mistakes,
         score: game.score,
         seconds: game.seconds,
         clearOrder: game.clearOrder(),
         size: level.size,
-      });
-      router.replace('/daily-result');
+      };
+      if (props.date) {
+        // A past day from the archive: saved on its own, never counted toward the streak.
+        completePastDaily(result);
+        router.replace(`/daily-result?date=${props.date}`);
+      } else {
+        completeDaily(result);
+        router.replace('/daily-result');
+      }
     }
   });
 
@@ -140,7 +153,12 @@ export function GameScreen(props: Props) {
   }
 
   const title = props.mode === 'level' ? `Level ${props.levelNumber}` : 'Daily Fuse';
-  const subtitle = props.mode === 'level' ? props.chapterName : 'Same board for everyone';
+  const subtitle =
+    props.mode === 'level'
+      ? props.chapterName
+      : props.date
+        ? `Past Fuse · ${formatDayKey(props.date)}`
+        : 'Same board for everyone';
   const hintBadge = progress.isPro && freeHintsLeft > 0 ? String(freeHintsLeft) : 'AD';
 
   return (
@@ -200,7 +218,7 @@ export function GameScreen(props: Props) {
         onTap={(t) => {
           const wait = lockRemaining(t, clearedByColor(level.tiles, game.remaining));
           if (wait > 0 && t.lock) {
-            setTip(`Locked. Clear ${colorTilesLeft(t.lock.dir, wait)} to open it.`);
+            setTip(`Locked. Clear ${colorTilesLeft(t.lock.dir, wait, theme)} to open it.`);
             return;
           }
           if (t.chain) {
@@ -276,7 +294,11 @@ export function GameScreen(props: Props) {
             <Button
               tone="mint"
               style={{ alignSelf: 'stretch' }}
-              onPress={() => router.replace(`/level/${props.levelNumber + 1}${props.testMode ? '?test=1' : ''}`)}>
+              onPress={async () => {
+                // The between-levels ad shows here, once the player has seen their result.
+                if (!props.testMode) await maybeShowInterstitial(props.levelNumber, progress.isPro);
+                router.replace(`/level/${props.levelNumber + 1}${props.testMode ? '?test=1' : ''}`);
+              }}>
               <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: colors.ink }}>Next level</Txt>
             </Button>
             {stars < 3 && (

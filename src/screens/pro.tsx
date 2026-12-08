@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CalendarIcon, CloseIcon, CrownIcon, HintIcon, NoAdsIcon, PaletteIcon, RestartIcon } from '@/components/icons';
 import { Button, IconButton, Txt } from '@/components/ui';
-import { PRO_PRICE_LABEL, purchasePro, restorePurchases } from '@/monetization';
+import { PRO_PRICE_LABEL, getProPrice, purchasePro, restorePurchases } from '@/monetization';
 import { PRO_DAILY_HINTS, useProgress } from '@/store/progress';
 import { colors, fonts, radius } from '@/theme';
 
@@ -25,23 +25,35 @@ const BENEFITS = [
 export function ProScreen() {
   const { progress, setPro } = useProgress();
   const [busy, setBusy] = useState(false);
+  const [price, setPrice] = useState(PRO_PRICE_LABEL);
+
+  // The App Store's price in the player's own currency, once it loads.
+  useEffect(() => {
+    getProPrice().then((p) => p && setPrice(p));
+  }, []);
 
   async function buy() {
     setBusy(true);
-    const ok = await purchasePro();
+    const result = await purchasePro();
     setBusy(false);
-    if (ok) {
+    if (result.ok) {
       setPro(true);
       router.back();
+    } else if (!result.cancelled) {
+      Alert.alert('Purchase didn’t go through', result.reason);
     }
   }
 
   async function restore() {
     setBusy(true);
-    const ok = await restorePurchases();
+    const result = await restorePurchases();
     setBusy(false);
-    if (ok) setPro(true);
-    else Alert.alert('Nothing to restore', 'We couldn’t find a Pro purchase on this account.');
+    if (result.ok) {
+      setPro(true);
+      Alert.alert('Pro restored', 'Thanks for supporting Fuselock!');
+    } else {
+      Alert.alert('Nothing to restore', result.reason);
+    }
   }
 
   return (
@@ -85,13 +97,23 @@ export function ProScreen() {
 
       <View style={{ gap: 6, paddingBottom: 12 }}>
         {progress.isPro ? (
-          <View style={[styles.benefit, { justifyContent: 'center' }]}>
-            <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 18 }}>You have Pro. Thank you!</Txt>
-          </View>
+          <>
+            <View style={[styles.benefit, { justifyContent: 'center' }]}>
+              <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 18 }}>You have Pro. Thank you!</Txt>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button tone="surface" style={{ flex: 1, minHeight: 52 }} onPress={() => router.replace('/daily-archive')}>
+                <Txt style={{ fontFamily: fonts.bodySemi }}>Past Daily Fuses</Txt>
+              </Button>
+              <Button tone="surface" style={{ flex: 1, minHeight: 52 }} onPress={() => router.replace('/themes')}>
+                <Txt style={{ fontFamily: fonts.bodySemi }}>Themes</Txt>
+              </Button>
+            </View>
+          </>
         ) : (
           <Button onPress={buy} disabled={busy} style={{ minHeight: 62, gap: 2 }}>
             <Txt style={{ fontFamily: fonts.display, fontSize: 21, color: colors.ink }}>
-              {busy ? 'Working…' : `Unlock Pro · ${PRO_PRICE_LABEL}`}
+              {busy ? 'Working…' : `Unlock Pro · ${price}`}
             </Txt>
             <Txt style={{ fontFamily: fonts.bodySemi, fontSize: 12, color: colors.ink }}>
               One-time purchase · no subscription

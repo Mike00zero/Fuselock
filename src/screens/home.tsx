@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from '
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ArrowIcon, CalendarIcon, CrownIcon, FlameIcon, LockIcon } from '@/components/icons';
+import { ArrowIcon, CalendarIcon, CrownIcon, FlameIcon, LockIcon, PaletteIcon } from '@/components/icons';
 import { Txt } from '@/components/ui';
 import { chapterFor } from '@/game/chapters';
 import { dateKey } from '@/game/engine';
@@ -101,6 +101,9 @@ export function HomeScreen() {
         </NavItem>
         <NavItem label="Daily" onPress={() => router.push(playedToday ? '/daily-result' : '/daily')}>
           <CalendarIcon color={colors.muted} />
+        </NavItem>
+        <NavItem label="Themes" onPress={() => router.push('/themes')}>
+          <PaletteIcon color={colors.muted} />
         </NavItem>
         <NavItem label={progress.isPro ? 'Pro ✓' : 'Pro'} onPress={() => router.push('/pro')}>
           <CrownIcon color={colors.muted} />

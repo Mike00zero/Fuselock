@@ -4,8 +4,9 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
+import { checkProOwned, startMonetization } from '@/monetization';
 import { preloadSounds, setSoundEnabled } from '@/sound';
 import { ProgressProvider, useProgress } from '@/store/progress';
 import { colors } from '@/theme';
@@ -28,7 +29,7 @@ function AppStack() {
     Inter_500Medium,
     Inter_600SemiBold,
   });
-  const { ready, progress } = useProgress();
+  const { ready, progress, setPro } = useProgress();
   const loaded = fontsLoaded && ready;
 
   useEffect(() => {
@@ -38,6 +39,18 @@ function AppStack() {
   // Sounds load on the device only (never during web server rendering).
   useEffect(() => preloadSounds(), []);
   useEffect(() => setSoundEnabled(progress.soundOn), [progress.soundOn]);
+
+  // Once saved progress is loaded: start ads (consent and tracking prompts come first), and ask
+  // the App Store whether this account owns Pro, so a reinstall or new phone gets it back.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!ready || started.current) return;
+    started.current = true;
+    startMonetization();
+    checkProOwned().then((owned) => {
+      if (owned !== null) setPro(owned);
+    });
+  }, [ready, setPro]);
 
   if (!loaded) return null;
 
@@ -50,6 +63,9 @@ function AppStack() {
         <Stack.Screen name="daily" />
         <Stack.Screen name="daily-result" />
         <Stack.Screen name="pro" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="themes" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="daily-archive" />
+        <Stack.Screen name="past-daily/[date]" />
       </Stack>
     </>
   );

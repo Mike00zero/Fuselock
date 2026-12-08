@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  ARCHIVE_START,
+  dailyLevel,
+  pastDailyDates,
   applyTap,
   blockersOf,
   burntFuse,
@@ -592,4 +595,20 @@ test('every move in a level’s plan is legal, and hints always find a move, on 
     }
     assert.equal(left.length, 0);
   }
+});
+
+test('past Daily Fuses: yesterday back to the first day, newest first, never today', () => {
+  const dates = pastDailyDates(new Date(2026, 11, 8)); // Dec 8, 2026
+  assert.equal(dates[0], '2026-12-07');
+  assert.equal(dates.at(-1), ARCHIVE_START);
+  assert.equal(dates.length, 37); // Nov 1 – Dec 7
+  assert.ok(!dates.includes('2026-12-08'));
+  assert.deepEqual(pastDailyDates(new Date(2026, 10, 1)), []); // nothing before the first day
+});
+
+test('a past Daily Fuse is the same board it was on its day', () => {
+  const a = dailyLevel('2026-11-15');
+  const b = dailyLevel('2026-11-15');
+  assert.deepEqual(a.tiles, b.tiles);
+  assert.notDeepEqual(a.tiles, dailyLevel('2026-11-16').tiles);
 });

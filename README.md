@@ -14,7 +14,7 @@ npm run typecheck
 npx expo lint
 ```
 
-Everything runs in Expo Go today. Ads and purchases are stubs (see below).
+Ads and purchases need a development or store build (`eas build --profile development`); in Expo Go and the browser, rewards are free and Pro unlocks for free in development. Fill in the AdMob and RevenueCat IDs listed at the top of `src/monetization.ts` before release.
 
 ## How it's organized
 
@@ -25,7 +25,7 @@ Everything runs in Expo Go today. Ads and purchases are stubs (see below).
 | `src/game/use-game.ts` | One play-through: taps, undo, restart, hints, haptics. |
 | `src/game/chapters.ts` | 30 levels per chapter and their names. |
 | `src/store/progress.tsx` | Saved progress (AsyncStorage): unlocked level, stars, Daily streak, Pro, free hints. |
-| `src/monetization.ts` | The only place ads and purchases happen. Currently stubs. |
+| `src/monetization.ts` | The only place ads (AdMob) and the Pro purchase (RevenueCat) happen. `monetization.web.ts` is the browser stand-in. |
 | `src/components/board.tsx` | The grid, slide-off animations, blocked shake, hint glow. |
 | `src/screens/*` | Home (level path), Game, Daily result (with share), Pro paywall. |
 | `src/app/*` | Expo Router routes: `/`, `/level/[n]`, `/daily`, `/daily-result`, `/pro`. |
@@ -91,3 +91,8 @@ The stub `purchasePro` always succeeds so you can test Pro in development. On th
 - Past Daily Fuses for Pro (the paywall lists it; there's no archive screen yet).
 - A real "Top X% today" figure (needs a small backend).
 - Analytics events (level start/finish/fail, hint use, ad views, Pro purchases).
+
+## Pro extras
+
+- **Past Daily Fuses** (`/daily-archive`, `/past-daily/[date]`): every day's board from `ARCHIVE_START` to yesterday, rebuilt from its date (`dailyLevel`). Results go in `pastDailies` and never touch the streak; replaying keeps the best score.
+- **Themes** (`/themes`, `TILE_THEMES` in `theme.ts`): tile, board and cell colors, plus the color names used in lock tips ("2 more pink tiles"). Classic is free; the rest need Pro, and a Pro theme falls back to Classic if Pro goes away (`themeFor`). Clear View uses Okabe–Ito colors for colorblind players.
