@@ -5,7 +5,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CalendarIcon, CloseIcon, CrownIcon, HintIcon, NoAdsIcon, PaletteIcon, RestartIcon } from '@/components/icons';
 import { Button, IconButton, Txt } from '@/components/ui';
-import { PRO_PRICE_LABEL, getProPrice, purchasePro, restorePurchases } from '@/monetization';
+import {
+  PRO_PRICE_LABEL,
+  getProPrice,
+  privacyChoicesRequired,
+  purchasePro,
+  restorePurchases,
+  showPrivacyChoices,
+} from '@/monetization';
 import { PRO_DAILY_HINTS, useProgress } from '@/store/progress';
 import { colors, fonts, radius } from '@/theme';
 
@@ -26,6 +33,11 @@ export function ProScreen() {
   const { progress, setPro } = useProgress();
   const [busy, setBusy] = useState(false);
   const [price, setPrice] = useState(PRO_PRICE_LABEL);
+  // Players where Google requires it (EEA, UK and similar) can reopen the ad consent form here.
+  const [privacyChoices, setPrivacyChoices] = useState(false);
+  useEffect(() => {
+    privacyChoicesRequired().then(setPrivacyChoices);
+  }, []);
 
   // The App Store's price in the player's own currency, once it loads.
   useEffect(() => {
@@ -126,6 +138,13 @@ export function ProScreen() {
               Restore purchase
             </Txt>
           </Pressable>
+          {privacyChoices && (
+            <Pressable accessibilityRole="button" onPress={showPrivacyChoices} style={styles.link}>
+              <Txt variant="caption" style={{ fontSize: 14 }}>
+                Privacy choices
+              </Txt>
+            </Pressable>
+          )}
           <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.link}>
             <Txt variant="caption" style={{ fontSize: 14 }}>
               Maybe later

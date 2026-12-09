@@ -105,6 +105,32 @@ function startAds(): Promise<boolean> {
   return adsStarted;
 }
 
+/**
+ * Whether this player must be able to change their ad consent later (Google requires it in the
+ * EEA, UK and similar regions). Screens show a "Privacy choices" link only when this is true.
+ */
+export async function privacyChoicesRequired(): Promise<boolean> {
+  if (!ADS_AVAILABLE) return false;
+  try {
+    await startAds();
+    const { AdsConsent, AdsConsentPrivacyOptionsRequirementStatus } = adsSdk();
+    const info = await AdsConsent.getConsentInfo();
+    return info.privacyOptionsRequirementStatus === AdsConsentPrivacyOptionsRequirementStatus.REQUIRED;
+  } catch {
+    return false;
+  }
+}
+
+/** Opens Google's consent form again so the player can change their choice. */
+export async function showPrivacyChoices(): Promise<void> {
+  if (!ADS_AVAILABLE) return;
+  try {
+    await adsSdk().AdsConsent.showPrivacyOptionsForm();
+  } catch {
+    // Nothing to show (or no connection); the player keeps their current choice.
+  }
+}
+
 function loadRewarded() {
   const { RewardedAd } = adsSdk();
   rewarded?.destroy?.();

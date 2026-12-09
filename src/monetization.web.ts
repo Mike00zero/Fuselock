@@ -22,6 +22,13 @@ export async function showRewardedAd(): Promise<boolean> {
 
 export async function maybeShowInterstitial(_levelNumber: number, _isPro: boolean): Promise<void> {}
 
+/** No ads in the browser, so there's no consent to change. */
+export async function privacyChoicesRequired(): Promise<boolean> {
+  return false;
+}
+
+export async function showPrivacyChoices(): Promise<void> {}
+
 export async function getProPrice(): Promise<string | null> {
   return null;
 }
