@@ -53,7 +53,7 @@
       [
         "react-native-google-mobile-ads",
         {
-          "iosAppId": "ca-app-pub-3940256099942544~1458002511",
+          "iosAppId": "ca-app-pub-1658158565882294~5668155721",
           "androidAppId": "ca-app-pub-3940256099942544~3347511713",
           "delayAppMeasurementInit": true,
           "userTrackingUsageDescription": "Fuselock is free because of ads. Allowing this lets ads be more relevant to you; you'll see ads either way.",

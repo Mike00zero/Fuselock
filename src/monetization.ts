@@ -6,8 +6,7 @@
  * to free rewards and (in development only) a free Pro unlock.
  *
  * Before release, fill in:
- * - AD_UNITS: Fuselock's rewarded and interstitial ad unit IDs from AdMob. Until then test ads show.
- * - The AdMob app IDs in app.json (the react-native-google-mobile-ads plugin).
+ * - AD_UNITS.android and the Android app ID in app.json, once Fuselock is on Android (iOS is set up).
  * - REVENUECAT_IOS_KEY: the public iOS key of the Fuselock project in RevenueCat. Until then Pro
  *   can't be bought (development builds unlock it for free instead).
  *
@@ -26,9 +25,9 @@ export const PRO_PRICE_LABEL = '$4.99';
 export const INTERSTITIAL_MIN_LEVEL = 10;
 export const INTERSTITIAL_EVERY = 3;
 
-/** Fuselock's ad units from AdMob (ca-app-pub-…/…). Empty means Google's test ads. */
+/** Fuselock's ad units from AdMob (ca-app-pub-…/…). Empty means Google's test ads. Development builds always use test ads. */
 const AD_UNITS = {
-  ios: { rewarded: '', interstitial: '' },
+  ios: { rewarded: 'ca-app-pub-1658158565882294/4374100407', interstitial: 'ca-app-pub-1658158565882294/8884191051' },
   android: { rewarded: '', interstitial: '' },
 };
 
