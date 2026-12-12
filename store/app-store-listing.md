@@ -128,3 +128,14 @@ In-app purchase: Fuselock Pro (fuselock.pro), a one-time non-consumable purchase
 4. The Daily Fuse finished, ending on its result card (22–28 s)
 
 The sound is the game's own effects, placed under each tap. Upload it in the iPhone 6.9" media slot and set the **poster frame** to about 3 seconds, while level 25 is full of tiles and merged blocks. To remake it, see `scripts/store-screenshots/record.mjs` and `preview.mjs`.
+
+## Product page header and search results (iOS 27)
+
+Optional assets, uploaded in App Store Connect's Asset Library. Specs are from Apple's "Creative assets specifications".
+
+| Asset | File | Format |
+|---|---|---|
+| Product page header image | `store/creative/header.png` | 3840 × 1646 (21:9), PNG, no alpha. Icon, name and tagline sit inside the 1646 × 661 safe area. |
+| Search result video | `store/creative/search-result.mp4` | 2880 × 1920 (3:2), H.264 at 30 fps, 22 s, no audio (Apple plays it muted, on a loop). |
+
+The search video puts live gameplay (merges, level 130's special tiles, a three-star win) between the icon and "Slide. Merge. Beat the fuse." It has no prices, URLs or copyright symbols, as Apple's asset guidelines require. To remake them: `node art.mjs && node search.mjs` in `scripts/store-screenshots/` (after `preview.mjs`).
