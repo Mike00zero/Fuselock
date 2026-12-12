@@ -295,9 +295,13 @@ export function GameScreen(props: Props) {
               tone="mint"
               style={{ alignSelf: 'stretch' }}
               onPress={async () => {
-                // The between-levels ad shows here, once the player has seen their result.
-                if (!props.testMode) await maybeShowInterstitial(props.levelNumber, progress.isPro);
-                router.replace(`/level/${props.levelNumber + 1}${props.testMode ? '?test=1' : ''}`);
+                // The between-levels ad shows here, once the player has seen their result. Whatever
+                // happens with the ad, the player always moves on to the next level.
+                try {
+                  if (!props.testMode) await maybeShowInterstitial(props.levelNumber, progress.isPro);
+                } finally {
+                  router.replace(`/level/${props.levelNumber + 1}${props.testMode ? '?test=1' : ''}`);
+                }
               }}>
               <Txt style={{ fontFamily: fonts.displaySemi, fontSize: 20, color: colors.ink }}>Next level</Txt>
             </Button>

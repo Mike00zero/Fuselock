@@ -232,20 +232,41 @@ async function waitLoaded(ad: FullscreenAd | null, ms: number): Promise<boolean>
 }
 
 /** Shows a fullscreen ad and resolves when it closes. `earned` is whether a reward was granted. */
-function showAndWait(ad: FullscreenAd): Promise<{ earned: boolean; shown: boolean }> {
-  const { AdEventType, RewardedAdEventType } = adsSdk();
+/** If an ad hasn't opened this long after asking to show it, give up so the game never stalls. */
+const OPEN_TIMEOUT_MS = 8000;
+
+/**
+ * Shows a fullscreen ad and resolves when it closes. `earned` is whether a reward was granted.
+ * Never rejects and never hangs: any error, or an ad that doesn't open in time, resolves with
+ * `shown: false` so the caller can carry on.
+ */
+function showAndWait(ad: FullscreenAd, kind: 'rewarded' | 'interstitial'): Promise<{ earned: boolean; shown: boolean }> {
   return new Promise((resolve) => {
     let earned = false;
-    const offs = [
-      ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => (earned = true)),
-      ad.addAdEventListener(AdEventType.CLOSED, () => done(true)),
-      ad.addAdEventListener(AdEventType.ERROR, () => done(false)),
-    ];
+    let finished = false;
+    const offs: (() => void)[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
     function done(shown: boolean) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
       offs.forEach((off) => off());
       resolve({ earned, shown });
     }
-    ad.show().catch(() => done(false));
+    try {
+      const { AdEventType, RewardedAdEventType } = adsSdk();
+      // Reward events exist only on rewarded ads; the library throws if an interstitial listens for one.
+      if (kind === 'rewarded') offs.push(ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => (earned = true)));
+      offs.push(
+        ad.addAdEventListener(AdEventType.OPENED, () => clearTimeout(timer)),
+        ad.addAdEventListener(AdEventType.CLOSED, () => done(true)),
+        ad.addAdEventListener(AdEventType.ERROR, () => done(false)),
+      );
+      timer = setTimeout(() => done(false), OPEN_TIMEOUT_MS);
+      ad.show().catch(() => done(false));
+    } catch {
+      done(false);
+    }
   });
 }
 
@@ -255,14 +276,18 @@ function showAndWait(ad: FullscreenAd): Promise<{ earned: boolean; shown: boolea
  * being stuck.
  */
 export async function showRewardedAd(): Promise<boolean> {
-  if (!(await startAds())) return true;
-  if (!(await waitLoaded(rewarded, AD_WAIT_MS))) {
-    loadRewarded();
-    return true;
+  try {
+    if (!(await startAds())) return true;
+    if (!(await waitLoaded(rewarded, AD_WAIT_MS))) {
+      loadRewarded();
+      return true;
+    }
+    const { earned, shown } = await showAndWait(rewarded!, 'rewarded');
+    loadRewarded(); // ready for next time
+    return shown ? earned : true;
+  } catch {
+    return true; // an ad problem never costs the player their hint or continue
   }
-  const { earned, shown } = await showAndWait(rewarded!);
-  loadRewarded(); // ready for next time
-  return shown ? earned : true;
 }
 
 /** Call when the player leaves a finished level. Never during the Daily Fuse. */
@@ -270,9 +295,13 @@ export async function maybeShowInterstitial(levelNumber: number, isPro: boolean)
   if (isPro) return;
   if (levelNumber < INTERSTITIAL_MIN_LEVEL) return;
   if (levelNumber % INTERSTITIAL_EVERY !== 0) return;
-  if (!(await startAds()) || !interstitial?.loaded) return; // never make the player wait for one
-  await showAndWait(interstitial);
-  loadInterstitial();
+  try {
+    if (!(await startAds()) || !interstitial?.loaded) return; // never make the player wait for one
+    await showAndWait(interstitial, 'interstitial');
+    loadInterstitial();
+  } catch {
+    // An ad problem must never stop the player moving on.
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
