@@ -29,6 +29,14 @@ export async function privacyChoicesRequired(): Promise<boolean> {
 
 export async function showPrivacyChoices(): Promise<void> {}
 
+export async function adsDiagnostics(): Promise<string> {
+  return 'Ads aren’t available on the web.';
+}
+
+export async function openAdInspector(): Promise<string | null> {
+  return 'Ads aren’t available on the web.';
+}
+
 export async function getProPrice(): Promise<string | null> {
   return null;
 }

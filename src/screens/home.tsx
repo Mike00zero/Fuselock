@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArrowIcon, CalendarIcon, CrownIcon, FlameIcon, LockIcon, PaletteIcon } from '@/components/icons';
 import { Txt } from '@/components/ui';
 import { chapterFor } from '@/game/chapters';
 import { dateKey } from '@/game/engine';
+import { adsDiagnostics, openAdInspector } from '@/monetization';
 import { displayStreak, useProgress } from '@/store/progress';
 import { colors, fonts, radius } from '@/theme';
 
@@ -30,14 +31,15 @@ export function HomeScreen() {
     <SafeAreaView style={styles.screen} edges={['top']}>
       <View style={styles.top}>
         <View style={styles.brandRow}>
-          <View style={styles.brand}>
+          {/* Long-press the title for the hidden ad diagnostics (for checking ads on a real phone). */}
+          <Pressable style={styles.brand} onLongPress={showAdsDiagnostics} delayLongPress={1500}>
             <View style={styles.logo}>
               <View style={{ transform: [{ rotate: '90deg' }] }}>
                 <ArrowIcon size={24} color={colors.ink} />
               </View>
             </View>
             <Txt style={{ fontFamily: fonts.display, fontSize: 30 }}>Fuselock</Txt>
-          </View>
+          </Pressable>
           <View style={styles.streak} accessibilityLabel={`${streak} day streak`}>
             <FlameIcon />
             <Txt style={{ fontFamily: fonts.bodySemi }}>{streak} day streak</Txt>
@@ -207,6 +209,20 @@ function DevLevelJump() {
       </View>
     </View>
   );
+}
+
+/** The hidden ad diagnostics: each startup step, the advertising ID and Google's load errors. */
+async function showAdsDiagnostics() {
+  Alert.alert('Ad diagnostics', await adsDiagnostics(), [
+    {
+      text: 'Ad Inspector',
+      onPress: async () => {
+        const error = await openAdInspector();
+        if (error) Alert.alert('Ad Inspector didn’t open', error);
+      },
+    },
+    { text: 'Close', style: 'cancel' },
+  ]);
 }
 
 function NavItem({

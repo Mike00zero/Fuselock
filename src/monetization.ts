@@ -65,6 +65,34 @@ let adsStarted: Promise<boolean> | null = null;
 let rewarded: FullscreenAd | null = null;
 let interstitial: FullscreenAd | null = null;
 
+/** What happened while starting and loading ads, for the hidden diagnostics panel. */
+const adsLog = {
+  step: 'not started',
+  consent: '',
+  canRequestAds: null as boolean | null,
+  tracking: '',
+  rewarded: 'not requested',
+  interstitial: 'not requested',
+};
+
+/** Records how an ad's load went: loaded, or Google's reason and message. */
+function watchLoad(ad: FullscreenAd, kind: 'rewarded' | 'interstitial') {
+  const { AdEventType, RewardedAdEventType } = adsSdk();
+  adsLog[kind] = 'loading…';
+  const loadedEvent = kind === 'rewarded' ? RewardedAdEventType.LOADED : AdEventType.LOADED;
+  const offLoaded = ad.addAdEventListener(loadedEvent, () => {
+    adsLog[kind] = 'loaded';
+    offLoaded();
+    offError();
+  });
+  const offError = ad.addAdEventListener(AdEventType.ERROR, (e) => {
+    const err = e as { reason?: string; message?: string; phase?: string } | undefined;
+    adsLog[kind] = `failed to ${err?.phase ?? 'load'}: ${err?.reason ?? 'unknown'}${err?.message ? ` (${err.message})` : ''}`;
+    offLoaded();
+    offError();
+  });
+}
+
 function unitId(kind: 'rewarded' | 'interstitial'): string {
   const { TestIds } = adsSdk();
   const own = Platform.OS === 'ios' ? AD_UNITS.ios[kind] : AD_UNITS.android[kind];
@@ -83,19 +111,32 @@ function startAds(): Promise<boolean> {
     try {
       const { default: mobileAds, AdsConsent } = adsSdk();
       // A failed consent check still lets ads run on the last known consent, as Google advises.
-      await AdsConsent.gatherConsent().catch(() => {});
-      const { canRequestAds } = await AdsConsent.getConsentInfo();
-      if (!canRequestAds) return false;
+      adsLog.step = 'asking for consent';
+      await AdsConsent.gatherConsent().catch((e: unknown) => {
+        adsLog.consent = `check failed: ${String((e as Error)?.message ?? e)}`;
+      });
+      const info = await AdsConsent.getConsentInfo();
+      adsLog.consent ||= info.status;
+      adsLog.canRequestAds = info.canRequestAds;
+      if (!info.canRequestAds) {
+        adsLog.step = 'stopped: consent doesn’t allow ads';
+        return false;
+      }
       if (Platform.OS === 'ios') {
+        adsLog.step = 'asking to track';
         // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy, like the SDKs
         const tracking = require('expo-tracking-transparency') as typeof import('expo-tracking-transparency');
-        await tracking.requestTrackingPermissionsAsync().catch(() => {});
+        const permission = await tracking.requestTrackingPermissionsAsync().catch(() => null);
+        adsLog.tracking = permission?.status ?? 'request failed';
       }
+      adsLog.step = 'starting Google Mobile Ads';
       await mobileAds().initialize();
+      adsLog.step = 'started';
       loadRewarded();
       loadInterstitial();
       return true;
-    } catch {
+    } catch (e) {
+      adsLog.step = `failed: ${String((e as Error)?.message ?? e)}`;
       return false;
     }
   })();
@@ -118,6 +159,45 @@ export async function privacyChoicesRequired(): Promise<boolean> {
   }
 }
 
+/**
+ * A plain-text report of the ad setup on this device, for the hidden diagnostics panel (long-press
+ * the Fuselock title on the home screen). Safe to show players: nothing in it is secret.
+ */
+export async function adsDiagnostics(): Promise<string> {
+  if (!ADS_AVAILABLE) return 'Ads aren’t available in this build (Expo Go or the web).';
+  let idfa = 'n/a';
+  if (Platform.OS === 'ios') {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy, like the SDKs
+      const tracking = require('expo-tracking-transparency') as typeof import('expo-tracking-transparency');
+      idfa = tracking.getAdvertisingId() ?? 'none';
+      adsLog.tracking = (await tracking.getTrackingPermissionsAsync()).status;
+    } catch {
+      idfa = 'unavailable';
+    }
+  }
+  return [
+    `Startup: ${adsLog.step}`,
+    `Consent: ${adsLog.consent || '—'} · can request ads: ${adsLog.canRequestAds ?? '—'}`,
+    `Tracking: ${adsLog.tracking || '—'}`,
+    `Advertising ID: ${idfa}`,
+    `Ad units: ${__DEV__ ? 'Google test units (development build)' : 'Fuselock’s own'}`,
+    `Hint and Continues: ${adsLog.rewarded}`,
+    `Between Levels: ${adsLog.interstitial}`,
+  ].join('\n');
+}
+
+/** Opens Google's Ad Inspector. It only opens on devices registered as test devices in AdMob. */
+export async function openAdInspector(): Promise<string | null> {
+  if (!ADS_AVAILABLE) return 'Ads aren’t available in this build.';
+  try {
+    await adsSdk().default().openAdInspector();
+    return null;
+  } catch (e) {
+    return String((e as Error)?.message ?? e);
+  }
+}
+
 /** Opens Google's consent form again so the player can change their choice. */
 export async function showPrivacyChoices(): Promise<void> {
   if (!ADS_AVAILABLE) return;
@@ -132,6 +212,7 @@ function loadRewarded() {
   const { RewardedAd } = adsSdk();
   rewarded?.destroy?.();
   rewarded = RewardedAd.createForAdRequest(unitId('rewarded')) as unknown as FullscreenAd;
+  watchLoad(rewarded, 'rewarded');
   rewarded.load();
 }
 
@@ -139,6 +220,7 @@ function loadInterstitial() {
   const { InterstitialAd } = adsSdk();
   interstitial?.destroy?.();
   interstitial = InterstitialAd.createForAdRequest(unitId('interstitial')) as unknown as FullscreenAd;
+  watchLoad(interstitial, 'interstitial');
   interstitial.load();
 }
 
