@@ -117,3 +117,14 @@ Ads: rewarded video ads (for hints and continues) and occasional interstitials b
 
 In-app purchase: Fuselock Pro (fuselock.pro), a one-time non-consumable purchase. Open it from the Pro button at the bottom of the home screen. It removes ads and unlocks 3 free hints a day, free continues, past Daily Fuses (Pro → Past Daily Fuses, or from a Daily Fuse result) and the tile themes (Themes button on the home screen). Restore purchase is on the same Pro screen.
 ```
+
+## App preview video
+
+`store/video/fuselock-app-preview.mp4`: 27.9 s, 886 × 1920 (iPhone 6.9" portrait), H.264 at 30 fps, AAC stereo. It's real play only, with no device frame or captions, which App Store previews require:
+
+1. Level 25: merges, including a ×3 block (0–7 s)
+2. Level 130: clears, an ice crack, spinners turning and a chain reaction (7–13 s)
+3. Level 23: the last taps, with chain reactions, then the three-star card (13–22 s)
+4. The Daily Fuse finished, ending on its result card (22–28 s)
+
+The sound is the game's own effects, placed under each tap. Upload it in the iPhone 6.9" media slot and set the **poster frame** to about 3 seconds, while level 25 is full of tiles and merged blocks. To remake it, see `scripts/store-screenshots/record.mjs` and `preview.mjs`.
