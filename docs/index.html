@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuselock</title>
+<meta name="description" content="Fuselock is an arrow puzzle game for iPhone, made by solo developer Mike Pisanchik. Slide every arrow off the board, merge matching tiles, and beat the burning fuses.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #12172E; --surface: #1C2342; --ink: #F4F1EA; --muted: #A9B0CF; --sun: #FFC845; --on-sun: #141A33; --line: #2C3560; }
+  @media (prefers-color-scheme: light) { :root { --bg: #F7F6F2; --surface: #FFFFFF; --ink: #141A33; --muted: #4E5677; --sun: #8A6200; --on-sun: #FFFFFF; --line: #E2E0D8; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 40px; }
+  section { margin: 0 0 64px; }
+  .banner { display: block; width: 100%; height: auto; border-radius: 20px; border: 1px solid var(--line); margin-bottom: 32px; }
+  .hero { text-align: center; }
+  h1 { font-family: Fredoka, -apple-system, sans-serif; font-weight: 700; color: var(--sun); font-size: clamp(2.4rem, 8vw, 3.2rem); line-height: 1.1; margin: 0; }
+  h2 { font-family: Fredoka, -apple-system, sans-serif; font-weight: 600; font-size: 1.7rem; margin: 0 0 16px; }
+  .tag { color: var(--muted); letter-spacing: 0.3em; font-size: 0.8rem; margin: 6px 0 24px; }
+  .hero p { max-width: 560px; margin: 0 auto 16px; }
+  .get { display: inline-block; margin-top: 8px; padding: 14px 28px; border-radius: 999px; background: var(--sun); color: var(--on-sun);
+    font-weight: 700; text-decoration: none; }
+  .price { color: var(--muted); font-size: 0.9rem; margin-top: 12px; }
+  .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .shots img { width: 100%; height: auto; display: block; border-radius: 18px; border: 1px solid var(--line); }
+  @media (max-width: 600px) {
+    .shots { grid-template-columns: repeat(3, 72%); overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
+    .shots img { scroll-snap-align: center; }
+  }
+  .maker { display: flex; gap: 28px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 28px; }
+  .face { flex: none; width: 128px; height: 128px; border-radius: 50%; overflow: hidden; background: var(--line);
+    display: grid; place-items: center; font: 700 2.4rem Fredoka, sans-serif; color: var(--sun); }
+  .face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .maker p { margin: 0 0 12px; }
+  .maker p:last-child { margin-bottom: 0; }
+  @media (max-width: 600px) { .maker { flex-direction: column; align-items: center; text-align: center; padding: 24px 20px; } }
+  ul.facts { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  ul.facts li { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  ul.facts strong { display: block; }
+  ul.facts span { color: var(--muted); font-size: 0.95rem; }
+  a { color: var(--sun); }
+  footer { text-align: center; color: var(--muted); font-size: 0.9rem; }
+  footer nav { display: flex; gap: 24px; justify-content: center; flex-wrap: wrap; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="banner" src="images/header.jpg" alt="Fuselock: Slide. Merge. Beat the fuse." width="1920" height="823">
+
+  <section class="hero">
+    <h1>Fuselock</h1>
+    <div class="tag">SLIDE · MERGE · BEAT THE FUSE</div>
+    <p>An arrow puzzle for iPhone. Tap a tile and it slides off the board the way its arrow points, but only if
+    nothing is in its way. Merge matching tiles to save moves, clear the burning fuses in time, and find the order
+    that clears the board.</p>
+    <a class="get" href="https://apps.apple.com/app/id6844281468">Get it on the App Store</a>
+    <div class="price">Free to play. Fuselock Pro is a one-time $4.99 that removes ads. No subscription.</div>
+  </section>
+
+  <section aria-label="Screenshots">
+    <div class="shots">
+      <img src="images/01-board.jpg" alt="A level in progress: slide every arrow off" width="600" height="1304" loading="lazy">
+      <img src="images/02-merge.jpg" alt="Merging tiles into a block of three" width="600" height="1304" loading="lazy">
+      <img src="images/03-stars.jpg" alt="A level cleared with three stars" width="600" height="1304" loading="lazy">
+    </div>
+  </section>
+
+  <section>
+    <h2>Who makes it</h2>
+    <div class="maker">
+      <!-- Add a square photo at docs/images/mike.jpg. Until then the initials show instead. -->
+      <div class="face"><img src="images/mike.jpg" alt="Mike Pisanchik" onerror="this.remove()">MP</div>
+      <div>
+        <p><strong>Hi, I'm Mike Pisanchik.</strong> I'm a solo developer, and I make Fuselock on my own: the puzzles,
+        the tiles, the sounds and the code. Every level is built so it can be solved, and three stars is always
+        possible.</p>
+        <p>There are no accounts, and your progress stays on your phone. If something breaks or you have an idea for
+        the game, email me at <a href="mailto:mpisanchik@gmail.com?subject=Fuselock">mpisanchik@gmail.com</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What's in it</h2>
+    <ul class="facts">
+      <li><strong>Merge to win</strong><span>Tiles with the same color and direction merge for free. Clear a block in one move for a big score.</span></li>
+      <li><strong>Three goals, three stars</strong><span>No mistakes, par moves and a target score on every level</span></li>
+      <li><strong>New tiles keep coming</strong><span>Chain tiles, fuses, locks, ice and spinners</span></li>
+      <li><strong>Daily Fuse</strong><span>A new puzzle every day, the same board for everyone. Keep your streak going.</span></li>
+    </ul>
+  </section>
+
+  <footer>
+    <nav>
+      <a href="support.html">Support</a>
+      <a href="privacy-policy.html">Privacy policy</a>
+    </nav>
+    <div>© 2026 Mike Pisanchik</div>
+  </footer>
+</main>
+</body>
+</html>

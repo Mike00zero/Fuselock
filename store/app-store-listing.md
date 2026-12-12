@@ -20,7 +20,7 @@ Copy-paste text for App Store Connect. Character limits are Apple's; counts are 
 | Field | Value |
 |---|---|
 | Support URL | https://mike00zero.github.io/Fuselock/support.html |
-| Marketing URL (optional) | Leave empty for now (no Fuselock home page yet) |
+| Marketing URL (optional) | https://mike00zero.github.io/Fuselock/ |
 | Copyright | 2026 Mike Pisanchik |
 | Version | 1.0.0 |
 | Price | Free |
