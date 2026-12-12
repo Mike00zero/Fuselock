@@ -5,10 +5,8 @@
  * Needs a development or store build: Expo Go has neither SDK, so there everything falls back
  * to free rewards and (in development only) a free Pro unlock.
  *
- * Before release, fill in:
+ * Still to fill in:
  * - AD_UNITS.android and the Android app ID in app.json, once Fuselock is on Android (iOS is set up).
- * - REVENUECAT_IOS_KEY: the public iOS key of the Fuselock project in RevenueCat. Until then Pro
- *   can't be bought (development builds unlock it for free instead).
  *
  * RevenueCat setup: product `fuselock.pro` (non-consumable) in the Lifetime package of the
  * current offering, granting the `fuselock_pro` entitlement.
@@ -32,7 +30,7 @@ const AD_UNITS = {
 };
 
 /** RevenueCat's public iOS key (appl_…). Public by design: safe to ship inside the app. */
-const REVENUECAT_IOS_KEY = '';
+const REVENUECAT_IOS_KEY: string = 'appl_qDjPOdEHPSXOuFTcjNbHAEozUXF';
 const ENTITLEMENT = 'fuselock_pro';
 
 /** How long a player waits for a rewarded ad that isn't loaded yet before getting the reward anyway. */
