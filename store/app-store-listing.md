@@ -106,7 +106,7 @@ Done: `store/screenshots/iphone-6.9/01-board.png` … `05-daily.png`, in this or
 
 ## Age rating
 
-Answer **None / No** to every content question (violence, gambling, mature themes and so on), and **No** to unrestricted web access and user-generated content. That gives **4+**. Don't pick **Made for Kids**: Fuselock's ads use the advertising ID with the player's permission, which the Kids category doesn't allow.
+Answer **Yes** to **Advertising**: Fuselock shows AdMob ads, and Apple rejected the first submission for leaving it at No. Answer **None / No** to every other content question (violence, gambling, mature themes and so on), and **No** to unrestricted web access and user-generated content. Use whatever rating App Store Connect then shows (expected **4+**). Don't pick **Made for Kids**: Fuselock's ads use the advertising ID with the player's permission, which the Kids category doesn't allow.
 
 ## App Review notes
 
