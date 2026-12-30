@@ -11,12 +11,14 @@ const FREDOKA_BOLD = font("Fredoka", "700Bold");
 const INTER_SEMI = font("Inter", "600SemiBold");
 
 // Captions match store/app-store-listing.md.
+// Fuselock's own mechanics lead (merging, fuses); the plain board comes last. Reordered after a
+// guideline 4.3(a) rejection that read the first listing as a generic arrow-escape app.
 const SHOTS = [
-  ["1-board", "Slide every arrow off", "Find the order that clears the board"],
-  ["2-merge", "Merge to win", "Clear a block in one move for a big score"],
+  ["2-merge", "Merge to save moves", "Clear a whole block in one move"],
+  ["4-tiles", "Beat the burning fuses", "Plus locks, ice, spinners and chains"],
   ["3-stars", "Three goals, three stars", "No mistakes, par moves, target score"],
-  ["4-tiles", "New tiles keep coming", "Fuses, locks, ice and spinners"],
-  ["5-daily", "A new puzzle every day", "Same board for everyone"],
+  ["5-daily", "A new Daily Fuse every day", "Same board for everyone"],
+  ["1-board", "Plan every move", "Every level has a move limit"],
 ];
 
 // Device geometry in points; k scales points to output pixels.
